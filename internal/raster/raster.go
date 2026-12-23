@@ -55,6 +55,8 @@ type Renderer struct {
 	depth    []float32
 	staging  []byte
 	bandErrs []error
+	colX     []float64
+	rowY     []float64
 }
 
 type pixel struct {
@@ -136,6 +138,23 @@ func (r *Renderer) Render(ctx context.Context, dst *image.RGBA, s *scene.Scene, 
 		r.staging = r.staging[:w*h*4]
 	}
 
+	if cap(r.colX) < iw {
+		r.colX = make([]float64, iw)
+	} else {
+		r.colX = r.colX[:iw]
+	}
+	if cap(r.rowY) < ih {
+		r.rowY = make([]float64, ih)
+	} else {
+		r.rowY = r.rowY[:ih]
+	}
+	for x := 0; x < iw; x++ {
+		r.colX[x] = ((float64(x)+0.5)/float64(iw) - 0.5) * basis.orthoW
+	}
+	for y := 0; y < ih; y++ {
+		r.rowY[y] = (0.5 - (float64(y)+0.5)/float64(ih)) * basis.orthoH
+	}
+
 	workerCount := min(norm.workers, ih)
 	if cap(r.bandErrs) < workerCount {
 		r.bandErrs = make([]error, workerCount)
@@ -210,9 +229,13 @@ func (*Renderer) Pick(ctx context.Context, s *scene.Scene, camera Camera, width,
 		return PickResult{}, false, nil
 	}
 
-	origin, dir := basis.ray(float64(x)+0.5, float64(y)+0.5, width, height)
+	ox := ((float64(x)+0.5)/float64(width) - 0.5) * basis.orthoW
+	oy := (0.5 - (float64(y)+0.5)/float64(height)) * basis.orthoH
+	origin := addVec(basis.eye, addVec(scaleVec(basis.right, ox), scaleVec(basis.up, oy)))
+	dir := basis.forward
 	bestT := math.Inf(1)
 	var bestID uint32
+	near, far := basis.near, basis.far
 
 	for i := range s.Spheres {
 		if i&127 == 0 {
@@ -221,28 +244,53 @@ func (*Renderer) Pick(ctx context.Context, s *scene.Scene, camera Camera, width,
 			}
 		}
 		sp := &s.Spheres[i]
-		if hidden(sp.Flags) {
+		if hidden(sp.Flags) || sp.Radius <= 0 {
 			continue
 		}
-		t, ok := intersectSphere(origin, dir, toVec3(sp.Center), float64(sp.Radius), basis.near, basis.far)
-		if ok && t < bestT {
+		cx, cy, cz := cameraCoords(basis, toVec3(sp.Center))
+		radius := float64(sp.Radius)
+		farLimit := min(far, bestT)
+		if cz-radius > farLimit || cz+radius < near || ox < cx-radius || ox > cx+radius || oy < cy-radius || oy > cy+radius {
+			continue
+		}
+		dx, dy := ox-cx, oy-cy
+		chord2 := radius*radius - dx*dx - dy*dy
+		if chord2 < 0 {
+			continue
+		}
+		root := math.Sqrt(chord2)
+		t := max(cz-root, near)
+		if hi := min(cz+root, farLimit); t <= hi && t < bestT {
 			bestT, bestID = t, sp.PickID
 		}
 	}
 
 	for i := range s.Cylinders {
-		if i&127 == 0 {
+		if i&63 == 0 {
 			if err := ctx.Err(); err != nil {
 				return PickResult{}, false, err
 			}
 		}
 		cy := &s.Cylinders[i]
-		if hidden(cy.Flags) {
+		if hidden(cy.Flags) || cy.Radius <= 0 {
 			continue
 		}
-		hit := intersectCylinder(origin, dir, toVec3(cy.Start), toVec3(cy.End), float64(cy.Radius), basis.near, basis.far)
-		if hit.ok && hit.t < bestT {
-			bestT, bestID = hit.t, cy.PickID
+		sx, sy, sz := cameraCoords(basis, toVec3(cy.Start))
+		ex, ey, ez := cameraCoords(basis, toVec3(cy.End))
+		radius := float64(cy.Radius)
+		farLimit := min(far, bestT)
+		if min(sz, ez)-radius > farLimit || max(sz, ez)+radius < near ||
+			ox < min(sx, ex)-radius || ox > max(sx, ex)+radius ||
+			oy < min(sy, ey)-radius || oy > max(sy, ey)+radius {
+			continue
+		}
+		g, ok := newCylinderGeom(sx, sy, sz, ex, ey, ez, radius)
+		if !ok {
+			continue
+		}
+		t, _, _, hitOK := g.intersect(ox, oy, near, farLimit)
+		if hitOK && t < bestT {
+			bestT, bestID = t, cy.PickID
 		}
 	}
 
@@ -313,14 +361,25 @@ func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBas
 	inf := float32(math.Inf(1))
 	for y := y0; y < y1; y++ {
 		row := y * iw
+		dstPix := r.pixels[row : row+iw]
+		dstDepth := r.depth[row : row+iw]
 		for x := 0; x < iw; x++ {
-			r.pixels[row+x] = bg
-			r.depth[row+x] = inf
+			dstPix[x] = bg
+			dstDepth[x] = inf
 		}
 	}
 
+	lx, ly, lz := lightCameraCoords(basis)
+	near, far := basis.near, basis.far
+	sX := float64(iw) / basis.orthoW
+	sY := float64(ih) / basis.orthoH
+	invOrthoW := 1 / basis.orthoW
+	widthF := float64(iw)
+	halfIW := 0.5 * float64(iw)
+	halfIH := 0.5 * float64(ih)
+
 	for i := range s.Spheres {
-		if i&31 == 0 {
+		if i&7 == 0 {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -329,108 +388,197 @@ func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBas
 		if hidden(sp.Flags) || sp.Radius <= 0 {
 			continue
 		}
-		center := toVec3(sp.Center)
+		cx, cy, cz := cameraCoords(basis, toVec3(sp.Center))
 		radius := float64(sp.Radius)
-		cx, cy, cd := basis.project(center, iw, ih)
-		if cd+radius < basis.near || cd-radius > basis.far {
+		if cz+radius < near || cz-radius > far {
 			continue
 		}
-		rx := radius * float64(iw) / basis.orthoW
-		ry := radius * float64(ih) / basis.orthoH
-		xmin, xmax, okX := pixelRange(cx-rx, cx+rx, iw)
-		ymin, ymax, okY := pixelRange(cy-ry, cy+ry, ih)
+		cxPx := cx*sX + halfIW
+		cyPx := halfIH - cy*sY
+		rxPx := radius * sX
+		ryPx := radius * sY
+		outerXMin, outerXMax, okX := pixelRange(cxPx-rxPx, cxPx+rxPx, iw)
+		outerYMin, outerYMax, okY := pixelRange(cyPx-ryPx, cyPx+ryPx, ih)
 		if !okX || !okY {
 			continue
 		}
-		ymin = max(ymin, y0)
-		ymax = min(ymax, y1-1)
+		ymin := max(outerYMin, y0)
+		ymax := min(outerYMax, y1-1)
 		if ymin > ymax {
 			continue
 		}
+		r2 := radius * radius
+		invR := 1 / radius
+		baseCol := makeBaseShadeColor(sp.Color)
+
 		for y := ymin; y <= ymax; y++ {
-			if (y-ymin)&15 == 15 {
+			if (y-ymin)&7 == 7 {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
 			}
-			row := y * iw
-			for x := xmin; x <= xmax; x++ {
-				origin, dir := basis.ray(float64(x)+0.5, float64(y)+0.5, iw, ih)
-				t, ok := intersectSphere(origin, dir, center, radius, basis.near, basis.far)
-				idx := row + x
-				if ok && float32(t) < r.depth[idx] {
-					n := normalizeVec(subVec(addVec(origin, scaleVec(dir, t)), center))
-					r.pixels[idx] = packColor(sp.Color, shadeFactor(n, basis.light))
-					r.depth[idx] = float32(t)
+			oy := r.rowY[y]
+			dy := oy - cy
+			rem := r2 - dy*dy
+			if rem < 0 {
+				continue
+			}
+			halfX := math.Sqrt(rem)
+			leftF := ((cx-halfX)*invOrthoW+0.5)*widthF - 0.5
+			rightF := ((cx+halfX)*invOrthoW+0.5)*widthF - 0.5
+			xmin := max(outerXMin, int(math.Ceil(leftF))-1)
+			xmax := min(outerXMax, int(math.Floor(rightF))+1)
+			if xmin > xmax {
+				continue
+			}
+			xs := r.colX[xmin : xmax+1]
+			depths := r.depth[y*iw+xmin : y*iw+xmax+1]
+			colors := r.pixels[y*iw+xmin : y*iw+xmax+1]
+			for j, ox := range xs {
+				dx := ox - cx
+				chord2 := rem - dx*dx
+				if chord2 < 0 {
+					continue
 				}
+				root := math.Sqrt(chord2)
+				t0 := cz - root
+				t1 := cz + root
+				t := t0
+				nearSlice := false
+				if t < near {
+					t = near
+					nearSlice = true
+				}
+				if t > t1 || t > far {
+					continue
+				}
+				tf := float32(t)
+				if tf >= depths[j] {
+					continue
+				}
+				dz := t - cz
+				invN := invR
+				if nearSlice {
+					invN = 1 / math.Sqrt(dx*dx+dy*dy+dz*dz)
+				}
+				dotL := (dx*lx + dy*ly + dz*lz) * invN
+				colors[j] = baseCol.shade(shadeFromDot(dotL))
+				depths[j] = tf
 			}
 		}
 	}
 
 	for i := range s.Cylinders {
-		if i&31 == 0 {
+		if i&7 == 0 {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 		}
 		cy := &s.Cylinders[i]
-		if hidden(cy.Flags) || cy.Radius <= 0 {
+		if hidden(cy.Flags) {
 			continue
 		}
-		start := toVec3(cy.Start)
-		end := toVec3(cy.End)
-		axisVec := subVec(end, start)
-		length := lengthVec(axisVec)
-		if length <= 1e-9 {
-			continue
-		}
-		axisUnit := scaleVec(axisVec, 1/length)
+		sx, sy, sz := cameraCoords(basis, toVec3(cy.Start))
+		ex, ey, ez := cameraCoords(basis, toVec3(cy.End))
 		radius := float64(cy.Radius)
-		sx0, sy0, d0 := basis.project(start, iw, ih)
-		sx1, sy1, d1 := basis.project(end, iw, ih)
-		dmin, dmax := min(d0, d1)-radius, max(d0, d1)+radius
-		if dmax < basis.near || dmin > basis.far {
+		if max(sz, ez)+radius < near || min(sz, ez)-radius > far {
 			continue
 		}
-		rx := radius * float64(iw) / basis.orthoW
-		ry := radius * float64(ih) / basis.orthoH
-		xmin, xmax, okX := pixelRange(min(sx0, sx1)-rx, max(sx0, sx1)+rx, iw)
-		ymin, ymax, okY := pixelRange(min(sy0, sy1)-ry, max(sy0, sy1)+ry, ih)
+		g, ok := newCylinderGeom(sx, sy, sz, ex, ey, ez, radius)
+		if !ok {
+			continue
+		}
+		axPx := sx*sX + halfIW
+		ayPx := halfIH - sy*sY
+		bxPx := ex*sX + halfIW
+		byPx := halfIH - ey*sY
+		rxPx := radius * sX
+		ryPx := radius * sY
+		outerXMin, outerXMax, okX := pixelRange(min(axPx, bxPx)-rxPx, max(axPx, bxPx)+rxPx, iw)
+		outerYMin, outerYMax, okY := pixelRange(min(ayPx, byPx)-ryPx, max(ayPx, byPx)+ryPx, ih)
 		if !okX || !okY {
 			continue
 		}
-		ymin = max(ymin, y0)
-		ymax = min(ymax, y1-1)
+		ymin := max(outerYMin, y0)
+		ymax := min(outerYMax, y1-1)
 		if ymin > ymax {
 			continue
 		}
-		halfLength := 0.5 * length
+
+		colA := makeBaseShadeColor(cy.ColorA)
+		colB := makeBaseShadeColor(cy.ColorB)
+		axisDotL := g.ux*lx + g.uy*ly + g.uz*lz
+		shadeStartCap := shadeFromDot(-axisDotL)
+		shadeEndCap := shadeFromDot(axisDotL)
+		shadeNear := shadeFromDot(-lz)
+		dxLat := ex - sx
+		dyLat := ey - sy
+		segLatLen := math.Sqrt(dxLat*dxLat + dyLat*dyLat)
+
 		for y := ymin; y <= ymax; y++ {
-			if (y-ymin)&15 == 15 {
+			if (y-ymin)&7 == 7 {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
 			}
-			row := y * iw
-			for x := xmin; x <= xmax; x++ {
-				origin, dir := basis.ray(float64(x)+0.5, float64(y)+0.5, iw, ih)
-				hit := intersectCylinder(origin, dir, start, end, radius, basis.near, basis.far)
-				idx := row + x
-				if hit.ok && float32(hit.t) < r.depth[idx] {
-					color := cy.ColorA
-					if hit.axial >= halfLength {
-						color = cy.ColorB
-					}
-					n := hit.normal(origin, dir, start, axisUnit)
-					r.pixels[idx] = packColor(color, shadeFactor(n, basis.light))
-					r.depth[idx] = float32(hit.t)
+			oy := r.rowY[y]
+			rowLoW, rowHiW, rowOK := capsuleRowRange(oy, sx, sy, ex, ey, radius, segLatLen)
+			if !rowOK {
+				continue
+			}
+			leftF := (rowLoW*invOrthoW+0.5)*widthF - 0.5
+			rightF := (rowHiW*invOrthoW+0.5)*widthF - 0.5
+			xmin := max(outerXMin, int(math.Ceil(leftF))-1)
+			xmax := min(outerXMax, int(math.Floor(rightF))+1)
+			if xmin > xmax {
+				continue
+			}
+			xs := r.colX[xmin : xmax+1]
+			depths := r.depth[y*iw+xmin : y*iw+xmax+1]
+			colors := r.pixels[y*iw+xmin : y*iw+xmax+1]
+			for j, ox := range xs {
+				t, h, part, hitOK := g.intersect(ox, oy, near, far)
+				if !hitOK {
+					continue
 				}
+				tf := float32(t)
+				if tf >= depths[j] {
+					continue
+				}
+				var col baseShadeColor
+				var shade float64
+				if h < g.halfLength {
+					col = colA
+				} else {
+					col = colB
+				}
+				switch part {
+				case hitStartCap:
+					shade = shadeStartCap
+				case hitEndCap:
+					shade = shadeEndCap
+				case hitNearClip:
+					shade = shadeNear
+				default:
+					nx := ox - (g.sx + h*g.ux)
+					ny := oy - (g.sy + h*g.uy)
+					nz := t - (g.sz + h*g.uz)
+					n2 := nx*nx + ny*ny + nz*nz
+					if n2 > 1e-24 {
+						dotL := (nx*lx + ny*ly + nz*lz) / math.Sqrt(n2)
+						shade = shadeFromDot(dotL)
+					} else {
+						shade = shadeNear
+					}
+				}
+				colors[j] = col.shade(shade)
+				depths[j] = tf
 			}
 		}
 	}
 
 	for i := range s.Lines {
-		if i&63 == 0 {
+		if i&31 == 0 {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -462,25 +610,45 @@ func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBas
 		dx, dy := bx-ax, by-ay
 		segLen2 := dx*dx + dy*dy
 		col := packColor(ln.Color, 1)
+		halfW2 := halfW * halfW
+		segLen := math.Sqrt(segLen2)
+		invSegLen2 := 0.0
+		if segLen2 > 1e-12 {
+			invSegLen2 = 1 / segLen2
+		}
 		for y := ymin; y <= ymax; y++ {
-			row := y * iw
+			if (y-ymin)&15 == 15 {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+			}
 			py := float64(y) + 0.5
-			for x := xmin; x <= xmax; x++ {
-				px := float64(x) + 0.5
+			rowLo, rowHi, rowOK := capsuleRowRange(py, ax, ay, bx, by, halfW, segLen)
+			if !rowOK {
+				continue
+			}
+			xStart := max(xmin, int(math.Ceil(rowLo-0.5))-1)
+			xEnd := min(xmax, int(math.Floor(rowHi-0.5))+1)
+			if xStart > xEnd {
+				continue
+			}
+			depths := r.depth[y*iw+xStart : y*iw+xEnd+1]
+			colors := r.pixels[y*iw+xStart : y*iw+xEnd+1]
+			for j := range depths {
+				px := float64(xStart+j) + 0.5
 				t := 0.0
 				if segLen2 > 1e-12 {
-					t = math.Max(0, math.Min(1, ((px-ax)*dx+(py-ay)*dy)/segLen2))
+					t = min(1, max(0, ((px-ax)*dx+(py-ay)*dy)*invSegLen2))
 				}
 				cx, cy := ax+t*dx, ay+t*dy
 				distX, distY := px-cx, py-cy
-				if distX*distX+distY*distY > halfW*halfW {
+				if distX*distX+distY*distY > halfW2 {
 					continue
 				}
 				depth := ad + t*(bd-ad)
-				idx := row + x
-				if float32(depth) < r.depth[idx] {
-					r.pixels[idx] = col
-					r.depth[idx] = float32(depth)
+				if float32(depth) < depths[j] {
+					colors[j] = col
+					depths[j] = float32(depth)
 				}
 			}
 		}
@@ -490,17 +658,29 @@ func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBas
 }
 
 func (r *Renderer) resolve(w, h, iw, ih int) {
+	// For Scale <= 1, internal resolution never exceeds physical resolution, so
+	// each destination pixel advances the source index by zero or one step.
+	denX := 2 * w
+	remX0 := iw % denX
+	ix0 := iw / denX
 	for y := 0; y < h; y++ {
 		iy := min(ih-1, (2*y+1)*ih/(2*h))
-		rowStart := y * w * 4
+		src := r.pixels[iy*iw : iy*iw+iw]
+		dst := r.staging[y*w*4 : (y+1)*w*4]
+		ix := ix0
+		rem := remX0
 		for x := 0; x < w; x++ {
-			ix := min(iw-1, (2*x+1)*iw/(2*w))
-			p := r.pixels[iy*iw+ix]
-			o := rowStart + x*4
-			r.staging[o+0] = p.r
-			r.staging[o+1] = p.g
-			r.staging[o+2] = p.b
-			r.staging[o+3] = p.a
+			p := src[ix]
+			o := x * 4
+			dst[o+0] = p.r
+			dst[o+1] = p.g
+			dst[o+2] = p.b
+			dst[o+3] = p.a
+			rem += 2 * iw
+			if rem >= denX {
+				rem -= denX
+				ix++
+			}
 		}
 	}
 }
@@ -540,9 +720,4 @@ func clampUnit(v float64) float64 {
 		return 1
 	}
 	return v
-}
-
-func shadeFactor(normal, light vec3) float64 {
-	d := math.Max(0, dotVec(normal, light))
-	return 0.28 + 0.72*d
 }

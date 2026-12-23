@@ -37,8 +37,8 @@ func intersectSphere(origin, d, center vec3, radius, near, far float64) (float64
 	root := math.Sqrt(disc)
 	t0 := -b - root
 	t1 := -b + root
-	lo := math.Max(t0, near)
-	hi := math.Min(t1, far)
+	lo := max(t0, near)
+	hi := min(t1, far)
 	if lo > hi {
 		return 0, false
 	}
@@ -69,7 +69,7 @@ func intersectCylinder(origin, d, start, end vec3, radius, near, far float64) cy
 	} else {
 		t0 := -wu / du
 		t1 := (length - wu) / du
-		axialLo, axialHi = math.Min(t0, t1), math.Max(t0, t1)
+		axialLo, axialHi = min(t0, t1), max(t0, t1)
 	}
 
 	wp := subVec(w, scaleVec(u, wu))
@@ -93,13 +93,13 @@ func intersectCylinder(origin, d, start, end vec3, radius, near, far float64) cy
 		latLo, latHi = t0, t1
 	}
 
-	lo := math.Max(near, math.Max(axialLo, latLo))
-	hi := math.Min(far, math.Min(axialHi, latHi))
+	lo := max(near, max(axialLo, latLo))
+	hi := min(far, min(axialHi, latHi))
 	if lo > hi || math.IsInf(lo, 0) {
 		return cylinderHit{}
 	}
 
-	h := math.Max(0, math.Min(length, wu+lo*du))
+	h := max(0, min(length, wu+lo*du))
 	part := hitSide
 	if lo == near && (near > axialLo && near > latLo) {
 		part = hitNearClip
@@ -123,26 +123,6 @@ func intersectCylinder(origin, d, start, end vec3, radius, near, far float64) cy
 	return cylinderHit{t: lo, axial: h, part: part, ok: true}
 }
 
-func (h cylinderHit) normal(origin, d, start, axisUnit vec3) vec3 {
-	p := addVec(origin, scaleVec(d, h.t))
-	switch h.part {
-	case hitStartCap:
-		return scaleVec(axisUnit, -1)
-	case hitEndCap:
-		return axisUnit
-	case hitNearClip:
-		return scaleVec(d, -1)
-	default:
-		axisPoint := addVec(start, scaleVec(axisUnit, h.axial))
-		radial := subVec(p, axisPoint)
-		n := normalizeVec(radial)
-		if lengthVec(n) < 0.5 {
-			return scaleVec(d, -1)
-		}
-		return n
-	}
-}
-
 // lineWidthWorld converts a physical-pixel line width to scene units.
 func (b viewBasis) lineWidthWorld(widthPx float32) float64 {
 	return float64(widthPx) * (b.orthoH / float64(b.physH))
@@ -159,8 +139,8 @@ func clipSegmentDepth(a, c vec3, basis viewBasis) (vec3, vec3, bool) {
 	} else {
 		s0 := (basis.near - da) / (dc - da)
 		s1 := (basis.far - da) / (dc - da)
-		lo = math.Max(lo, math.Min(s0, s1))
-		hi = math.Min(hi, math.Max(s0, s1))
+		lo = max(lo, min(s0, s1))
+		hi = min(hi, max(s0, s1))
 	}
 	if lo > hi {
 		return vec3{}, vec3{}, false
@@ -180,7 +160,7 @@ func closestRaySegment(origin, d, start, end vec3, near, far float64) (depth, di
 	denom := dotVec(sp, sp)
 	s := 0.0
 	if denom > 1e-20 {
-		s = math.Max(0, math.Min(1, -dotVec(wp, sp)/denom))
+		s = max(0, min(1, -dotVec(wp, sp)/denom))
 	}
 	diff := addVec(wp, scaleVec(sp, s))
 	dist2 = dotVec(diff, diff)
