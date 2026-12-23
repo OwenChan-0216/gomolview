@@ -1,0 +1,6 @@
+.tools/
+build/
+docs/reference/
+coverage.out
+*.prof
+*.test

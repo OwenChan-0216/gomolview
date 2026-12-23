@@ -1,0 +1,172 @@
+version: "2"
+
+# When changing the module path in go.mod, update the module-path prefixes in depguard and goimports too.
+
+linters:
+  default: none
+  enable:
+    - depguard
+    - errcheck
+    - errorlint
+    - fatcontext
+    - forbidigo
+    - gochecknoinits
+    - godoclint
+    - govet
+    - ineffassign
+    - nilerr
+    - nilnil
+    - nolintlint
+    - staticcheck
+    - unused
+
+  settings:
+    depguard:
+      rules:
+        mygo-adapters-only:
+          list-mode: original
+          files:
+            - '$all'
+            - '!${base-path}/mygoview/**'
+            - '!${base-path}/cmd/gomolview/**'
+          deny:
+            - pkg: 'github.com/egoist/mygo'
+              desc: 'only mygoview and cmd/gomolview may depend on MyGo'
+
+        no-native-code:
+          list-mode: original
+          files:
+            - '$all'
+          deny:
+            # With CGO_ENABLED=0, files containing import "C" are excluded; audit CgoFiles separately.
+            - pkg: 'C$'
+              desc: 'CGO is forbidden (import "C")'
+            - pkg: 'plugin$'
+              desc: 'Go plugins are forbidden'
+            - pkg: 'github.com/ebitengine/purego'
+              desc: 'direct purego/dlopen FFI is forbidden; leave system FFI to MyGo'
+            - pkg: 'github.com/go-webgpu/goffi'
+              desc: 'direct goffi FFI is forbidden'
+            - pkg: 'github.com/cookieo9/goffi'
+              desc: 'direct goffi FFI is forbidden'
+
+        core-purity:
+          list-mode: original
+          files:
+            - '${base-path}/chem/**'
+            - '${base-path}/viewer/**'
+            - '${base-path}/internal/scene/**'
+            - '${base-path}/internal/raster/**'
+          deny:
+            - pkg: 'unsafe$'
+              desc: 'unsafe is forbidden in core packages'
+            - pkg: 'os/exec'
+              desc: 'subprocess execution is forbidden in core packages'
+            - pkg: 'net$'
+              desc: 'networking is forbidden in core packages (net package itself)'
+            - pkg: 'net/http'
+              desc: 'HTTP networking is forbidden in core packages'
+            - pkg: 'net/rpc'
+              desc: 'RPC networking is forbidden in core packages'
+            - pkg: 'net/smtp'
+              desc: 'SMTP networking is forbidden in core packages'
+            - pkg: 'golang.org/x/net'
+              desc: 'x/net networking is forbidden in core packages'
+            - pkg: 'google.golang.org/grpc'
+              desc: 'gRPC networking is forbidden in core packages'
+
+        chem-layering:
+          list-mode: original
+          files:
+            - '${base-path}/chem/**'
+          deny:
+            - pkg: 'github.com/OwenChan-0216/gomolview/viewer'
+              desc: 'chem must not depend on viewer; dependencies flow from viewer to chem'
+            - pkg: 'github.com/OwenChan-0216/gomolview/internal/scene'
+              desc: 'chem must not depend on internal scene rendering data'
+            - pkg: 'github.com/OwenChan-0216/gomolview/internal/raster'
+              desc: 'chem must not depend on internal rasterizer implementation'
+
+        scene-layering:
+          list-mode: original
+          files:
+            - '${base-path}/internal/scene/**'
+          deny:
+            - pkg: 'github.com/OwenChan-0216/gomolview/internal/raster'
+              desc: 'internal/scene produces render data and must not depend on internal/raster'
+
+        raster-layering:
+          list-mode: original
+          files:
+            - '${base-path}/internal/raster/**'
+          deny:
+            - pkg: 'github.com/OwenChan-0216/gomolview/chem'
+              desc: 'internal/raster must consume scene/camera data, not chem directly'
+
+    # With analyze-types, pkg matches the full import path and pattern matches normalized package.symbol/type.method text.
+    # Restrict WebView denial to the MyGo root and ui packages so project-local names are not affected.
+    forbidigo:
+      analyze-types: true
+      exclude-godoc-examples: false
+      forbid:
+        - pattern: '^panic$'
+          msg: 'expected failures must return an error; do not panic'
+        - pattern: 'WebView'
+          pkg: '^github\.com/egoist/mygo(/ui)?$'
+          msg: 'MyGo WebView API is forbidden; render natively into ui.Bitmap'
+
+    nolintlint:
+      allow-unused: false
+      require-explanation: true
+      require-specific: true
+
+    errcheck:
+      check-type-assertions: false
+      check-blank: false
+
+    errorlint:
+      errorf: true
+      errorf-multi: true
+      asserts: true
+      comparison: true
+
+    # Detect context accumulation in loops and function literals; keep pointer-field nesting disabled to reduce false positives.
+    fatcontext:
+      check-loops: true
+      check-function-literals: true
+      check-struct-pointers: false
+
+    # Check only pointer/interface (nil, nil) returns; skip slice/map/chan/uintptr to avoid valid empty-result and handle-value false positives.
+    nilnil:
+      only-two: true
+      detect-opposite: false
+      checked-types:
+        - ptr
+        - iface
+
+  exclusions:
+    generated: strict
+    warn-unused: false
+    rules:
+      - path: '_test\.go'
+        linters:
+          - errcheck
+          - gochecknoinits
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    gofmt:
+      simplify: true
+    goimports:
+      local-prefixes:
+        - github.com/OwenChan-0216/gomolview
+  exclusions:
+    generated: strict
+    warn-unused: false
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
