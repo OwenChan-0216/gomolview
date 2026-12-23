@@ -1,0 +1,476 @@
+package mygoview
+
+import (
+	"context"
+	"errors"
+	"image"
+	"math"
+	"sync"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/OwenChan-0216/gomolview/viewer"
+)
+
+const (
+	defaultClickSlopDIP = 4
+	maxDimensionPx      = 16384
+	bufferSlots         = 2
+)
+
+// ErrNilSession reports Options without a Session.
+var ErrNilSession = errors.New("mygoview: nil session")
+
+// ErrNilRenderer reports Options without a FrameRenderer.
+var ErrNilRenderer = errors.New("mygoview: nil frame renderer")
+
+// Options configures a Component.
+type Options struct {
+	// Session is the shared viewer session rendered by the component.
+	// The component never closes or replaces the session.
+	Session *viewer.Session
+	// Renderer renders snapshots synchronously on the component's single
+	// worker goroutine.
+	Renderer FrameRenderer
+	// RenderOptions are passed to Renderer on every frame. A Scale outside
+	// (0, 1] defaults to 1, so the destination is full physical size.
+	RenderOptions viewer.RenderOptions
+	// ClickSlop is the maximum pointer travel in DIPs that still counts as
+	// a click rather than a drag. Values <= 0 default to 4 DIPs.
+	ClickSlop float32
+	// OnClick runs on the main thread for a primary-button release that
+	// neither dragged nor canceled. x and y are local DIP coordinates in
+	// the component's box. Nil disables click callbacks.
+	OnClick func(x, y float32)
+}
+
+// Component adapts a viewer.Session and a FrameRenderer to a native MyGo
+// element presented through ui.Bitmap. A Component may be mounted more than
+// once; each mount has its own single render worker and bounded buffers.
+// Bitmap.Update and all MyGo element operations run on the main thread.
+type Component struct {
+	mu     sync.Mutex
+	opts   Options
+	mounts map[*presenter]struct{}
+	closed bool
+}
+
+// New creates a Component from opts. The caller owns Session and Renderer.
+func New(opts Options) (*Component, error) {
+	if opts.Session == nil {
+		return nil, ErrNilSession
+	}
+	if opts.Renderer == nil {
+		return nil, ErrNilRenderer
+	}
+	if opts.RenderOptions.Scale <= 0 || opts.RenderOptions.Scale > 1 {
+		opts.RenderOptions.Scale = 1
+	}
+	if opts.ClickSlop <= 0 {
+		opts.ClickSlop = defaultClickSlopDIP
+	}
+	return &Component{opts: opts, mounts: make(map[*presenter]struct{})}, nil
+}
+
+// View builds a native ui.Bitmap-backed element in the current MyGo view
+// context and mounts a presenter for it. The default style fills its parent
+// and can be extended on the returned element. Cleanup runs when MyGo
+// disposes the element's scope (for example when removed or when the window
+// closes). Calling View on a closed Component returns an inert box. Target
+// sizes beyond 16384 physical pixels on either axis are not rendered.
+func (c *Component) View() ui.Element {
+	p := c.newPresenter()
+	if p == nil {
+		return ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
+	}
+
+	el := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
+	p.el = el
+	p.bitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
+
+	sizeReader := el.Size()
+	scaleReader := p.ctxUI.Scale()
+	ui.Watch(func() viewport {
+		s := sizeReader.Get()
+		return viewport{w: s.Width, h: s.Height, dpr: scaleReader.Get() * p.ctxUI.Zoom()}
+	}, func(v, _ viewport) {
+		p.vp = v
+		p.requestFrame()
+	})
+
+	el.Draw(func(paint *ui.Painter, r ui.Rect) {
+		if p.hasFrame && p.bitmap != nil {
+			paint.Image(p.bitmap, r, ui.FillBox)
+		}
+	})
+	el.OnPointer(p.onPointer)
+	el.OnScroll(p.onScroll)
+
+	ui.OnCleanup(func() {
+		p.stop()
+		p.teardownMain()
+		c.removeMount(p)
+	})
+	go p.runWorker()
+	return el
+}
+
+// Invalidate schedules a new render on the main thread for every mounted
+// view, without changing the camera. Call it after mutating the session from
+// outside the component (such as SetStyle or SetSelection), because Session
+// does not push change notifications. It is safe to call from any goroutine.
+func (c *Component) Invalidate() {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	mounts := make([]*presenter, 0, len(c.mounts))
+	for p := range c.mounts {
+		mounts = append(mounts, p)
+	}
+	c.mu.Unlock()
+	for _, p := range mounts {
+		p.ctxUI.Post(p.requestFrame)
+	}
+}
+
+// Close cancels pending and in-flight renders of all mounts and prevents new
+// mounts from starting workers. It is idempotent and safe to call from any
+// goroutine; MyGo elements and their pixels are released on the main thread.
+func (c *Component) Close() {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	c.closed = true
+	mounts := make([]*presenter, 0, len(c.mounts))
+	for p := range c.mounts {
+		mounts = append(mounts, p)
+	}
+	clear(c.mounts)
+	c.mu.Unlock()
+	for _, p := range mounts {
+		p.stop()
+		p.ctxUI.Post(p.teardownMain)
+	}
+}
+
+func (c *Component) newPresenter() *presenter {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	ctxUI := ui.Current()
+	baseCtx, baseCancel := context.WithCancel(context.Background())
+	p := &presenter{
+		owner:      c,
+		ctxUI:      ctxUI,
+		session:    c.opts.Session,
+		renderer:   c.opts.Renderer,
+		renderOpts: c.opts.RenderOptions,
+		onClick:    c.opts.OnClick,
+		clickSlop:  c.opts.ClickSlop,
+		baseCtx:    baseCtx,
+		baseCancel: baseCancel,
+		stopCh:     make(chan struct{}),
+		wake:       make(chan struct{}, 1),
+		slots:      make(chan *image.RGBA, bufferSlots),
+		workerDone: make(chan struct{}),
+		jobPosted:  make(chan uint64, 64),
+	}
+	p.slots <- nil
+	p.slots <- nil
+	c.mounts[p] = struct{}{}
+	return p
+}
+
+func (c *Component) removeMount(p *presenter) {
+	c.mu.Lock()
+	delete(c.mounts, p)
+	c.mu.Unlock()
+}
+
+type viewport struct {
+	w, h, dpr float32
+}
+
+type renderJob struct {
+	seq      uint64
+	ctx      context.Context
+	cancel   context.CancelFunc
+	snapshot viewer.Snapshot
+	opts     viewer.RenderOptions
+	w, h     int
+}
+
+type presenter struct {
+	owner      *Component
+	ctxUI      *ui.Context
+	el         ui.Element
+	session    *viewer.Session
+	renderer   FrameRenderer
+	renderOpts viewer.RenderOptions
+	onClick    func(x, y float32)
+	clickSlop  float32
+
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
+	stopCh     chan struct{}
+	wake       chan struct{}
+	// slots holds exactly bufferSlots tokens as free-buffer entries (nil or
+	// reusable *image.RGBA). Tokens live outside slots only while held by the
+	// worker, by an un-run deliver closure, or in p.presented when non-nil.
+	slots      chan *image.RGBA
+	workerDone chan struct{}
+	jobPosted  chan uint64
+
+	// Fields below are guarded by mu.
+	mu           sync.Mutex
+	closed       bool
+	seq          uint64
+	pending      *renderJob
+	latestCancel context.CancelFunc
+
+	// Main-thread-only fields below are touched only on the main thread.
+	vp          viewport
+	appliedSeq  uint64
+	presented   *image.RGBA
+	bitmap      *ui.Bitmap
+	hasFrame    bool
+	mainCleaned bool
+
+	pressed  bool
+	dragging bool
+	panMode  bool
+	pressX   float32
+	pressY   float32
+	lastX    float32
+	lastY    float32
+}
+
+func (p *presenter) requestFrame() {
+	w, h := p.physicalSize()
+	if w <= 0 || h <= 0 || w > maxDimensionPx || h > maxDimensionPx {
+		return
+	}
+	job := &renderJob{
+		snapshot: p.session.Snapshot(),
+		opts:     p.renderOpts,
+		w:        w,
+		h:        h,
+	}
+
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.seq++
+	job.seq = p.seq
+	job.ctx, job.cancel = context.WithCancel(p.baseCtx)
+	if p.latestCancel != nil {
+		p.latestCancel()
+	}
+	p.latestCancel = job.cancel
+	p.pending = job
+	p.mu.Unlock()
+
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (p *presenter) physicalSize() (int, int) {
+	if p.vp.dpr <= 0 || p.vp.w <= 0 || p.vp.h <= 0 {
+		return 0, 0
+	}
+	w := math.Round(float64(p.vp.w * p.vp.dpr))
+	h := math.Round(float64(p.vp.h * p.vp.dpr))
+	if w > math.MaxInt32 || h > math.MaxInt32 {
+		return 0, 0
+	}
+	return int(w), int(h)
+}
+
+func (p *presenter) stop() {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.closed = true
+	p.pending = nil
+	p.mu.Unlock()
+
+	p.baseCancel()
+	close(p.stopCh)
+}
+
+func (p *presenter) teardownMain() {
+	if p.mainCleaned {
+		return
+	}
+	p.mainCleaned = true
+	p.presented = nil
+	p.bitmap = nil
+	p.hasFrame = false
+}
+
+func (p *presenter) runWorker() {
+	defer close(p.workerDone)
+	for {
+		select {
+		case <-p.stopCh:
+			return
+		case <-p.wake:
+		}
+		for {
+			select {
+			case <-p.stopCh:
+				return
+			default:
+			}
+			p.mu.Lock()
+			job := p.pending
+			p.pending = nil
+			p.mu.Unlock()
+			if job == nil {
+				break
+			}
+			p.renderOne(job)
+		}
+	}
+}
+
+func (p *presenter) renderOne(job *renderJob) {
+	if job.ctx.Err() != nil {
+		return
+	}
+	var buf *image.RGBA
+	select {
+	case <-p.stopCh:
+		return
+	case <-job.ctx.Done():
+		return
+	case buf = <-p.slots:
+	}
+	if job.ctx.Err() != nil {
+		p.slots <- buf
+		return
+	}
+
+	rect := image.Rect(0, 0, job.w, job.h)
+	if buf == nil || buf.Bounds() != rect {
+		buf = image.NewRGBA(rect)
+	} else {
+		clear(buf.Pix)
+	}
+	err := p.renderer.Render(job.ctx, buf, job.snapshot, job.opts)
+	p.ctxUI.Post(func() { p.deliver(job, buf, err) })
+	select {
+	case p.jobPosted <- job.seq:
+	default:
+	}
+}
+
+// deliver runs on the main thread. A presented buffer stays owned by MyGo
+// until the next Bitmap.Update; the previously presented buffer (when
+// non-nil, since the initial nil holds no token) is returned to slots only
+// after that next Update replaces it.
+func shouldPresent(err error, ctxErr error, closed bool, seq, currentSeq, appliedSeq uint64) bool {
+	return !closed && err == nil && ctxErr == nil && seq == currentSeq && seq > appliedSeq
+}
+
+func (p *presenter) deliver(job *renderJob, buf *image.RGBA, err error) {
+	p.mu.Lock()
+	closed := p.closed
+	currentSeq := p.seq
+	p.mu.Unlock()
+
+	if !shouldPresent(err, job.ctx.Err(), closed, job.seq, currentSeq, p.appliedSeq) {
+		p.slots <- buf
+		return
+	}
+	p.bitmap.Update(buf)
+	prev := p.presented
+	p.presented = buf
+	p.appliedSeq = job.seq
+	p.hasFrame = true
+	p.el.Repaint()
+	if prev != nil {
+		p.slots <- prev
+	}
+}
+
+func (p *presenter) resetPointer() {
+	p.pressed = false
+	p.dragging = false
+}
+
+func (p *presenter) onPointer(ev ui.PointerEvent) {
+	switch ev.Kind {
+	case ui.PointerPress:
+		if ev.Button != 0 {
+			return
+		}
+		p.pressed = true
+		p.dragging = false
+		p.panMode = ev.Mods&ui.Shift != 0
+		p.pressX, p.pressY = ev.X, ev.Y
+		p.lastX, p.lastY = ev.X, ev.Y
+	case ui.PointerMove:
+		if !p.pressed || ev.Button != 0 {
+			return
+		}
+		if !p.dragging {
+			dx, dy := ev.X-p.pressX, ev.Y-p.pressY
+			slop := p.clickSlop * p.clickSlop
+			if dx*dx+dy*dy <= slop {
+				return
+			}
+			p.dragging = true
+		}
+		dx, dy := ev.X-p.lastX, ev.Y-p.lastY
+		p.lastX, p.lastY = ev.X, ev.Y
+		if dx == 0 && dy == 0 {
+			return
+		}
+		cam := p.session.Snapshot().Camera
+		if p.panMode {
+			cam = panCamera(cam, dx, dy, p.vp.h)
+		} else {
+			cam = orbitCamera(cam, dx, dy)
+		}
+		p.session.SetCamera(cam)
+		p.requestFrame()
+	case ui.PointerRelease:
+		if ev.Button != 0 || !p.pressed {
+			return
+		}
+		dx, dy := ev.X-p.pressX, ev.Y-p.pressY
+		withinSlop := dx*dx+dy*dy <= p.clickSlop*p.clickSlop
+		wasDrag := p.dragging || !withinSlop
+		p.resetPointer()
+		if !wasDrag && p.onClick != nil &&
+			ev.X >= 0 && ev.X <= p.vp.w && ev.Y >= 0 && ev.Y <= p.vp.h {
+			p.onClick(ev.X, ev.Y)
+		}
+	case ui.PointerCancel:
+		p.resetPointer()
+	}
+}
+
+func (p *presenter) onScroll(ev ui.ScrollEvent) bool {
+	if ev.DY == 0 {
+		return false
+	}
+	cam := zoomCamera(p.session.Snapshot().Camera, ev.DY)
+	p.session.SetCamera(cam)
+	p.requestFrame()
+	return true
+}
