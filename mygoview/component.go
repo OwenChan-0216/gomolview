@@ -6,6 +6,7 @@ import (
 	"image"
 	"math"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -14,9 +15,12 @@ import (
 )
 
 const (
-	defaultClickSlopDIP = 4
-	maxDimensionPx      = 16384
-	bufferSlots         = 2
+	defaultClickSlopDIP    = 4
+	maxDimensionPx         = 16384
+	bufferSlots            = 2
+	interactivePixelBudget = 1_000_000
+	interactiveMaxScale    = 0.75
+	interactiveIdleDelay   = 150 * time.Millisecond
 )
 
 // ErrNilSession reports Options without a Session.
@@ -34,7 +38,9 @@ type Options struct {
 	// worker goroutine.
 	Renderer FrameRenderer
 	// RenderOptions are passed to Renderer on every frame. A Scale outside
-	// (0, 1] defaults to 1, so the destination is full physical size.
+	// (0, 1] defaults to 1. Destination bounds are always full physical size;
+	// during interaction Scale is capped and reduced to an internal pixel
+	// budget, and the configured Scale is restored once stationary or on release.
 	RenderOptions viewer.RenderOptions
 	// ClickSlop is the maximum pointer travel in DIPs that still counts as
 	// a click rather than a drag. Values <= 0 default to 4 DIPs.
@@ -199,12 +205,13 @@ type viewport struct {
 }
 
 type renderJob struct {
-	seq      uint64
-	ctx      context.Context
-	cancel   context.CancelFunc
-	snapshot viewer.Snapshot
-	opts     viewer.RenderOptions
-	w, h     int
+	seq         uint64
+	ctx         context.Context
+	cancel      context.CancelFunc
+	snapshot    viewer.Snapshot
+	opts        viewer.RenderOptions
+	w, h        int
+	interactive bool
 }
 
 type presenter struct {
@@ -229,11 +236,12 @@ type presenter struct {
 	jobPosted  chan uint64
 
 	// Fields below are guarded by mu.
-	mu           sync.Mutex
-	closed       bool
-	seq          uint64
-	pending      *renderJob
-	latestCancel context.CancelFunc
+	mu             sync.Mutex
+	closed         bool
+	seq            uint64
+	pending        *renderJob
+	activeCancel   context.CancelFunc
+	activeInteract bool
 
 	// Main-thread-only fields below are touched only on the main thread.
 	vp          viewport
@@ -242,6 +250,8 @@ type presenter struct {
 	bitmap      *ui.Bitmap
 	hasFrame    bool
 	mainCleaned bool
+	interacting bool
+	idleCancel  func()
 
 	pressed  bool
 	dragging bool
@@ -253,15 +263,28 @@ type presenter struct {
 }
 
 func (p *presenter) requestFrame() {
+	p.scheduleFrame(false)
+}
+
+func (p *presenter) requestInteractiveFrame() {
+	p.scheduleFrame(true)
+}
+
+func (p *presenter) scheduleFrame(interactive bool) {
 	w, h := p.physicalSize()
 	if w <= 0 || h <= 0 || w > maxDimensionPx || h > maxDimensionPx {
 		return
 	}
+	opts := p.renderOpts
+	if interactive {
+		opts.Scale = interactiveScale(w, h, opts.Scale)
+	}
 	job := &renderJob{
-		snapshot: p.session.Snapshot(),
-		opts:     p.renderOpts,
-		w:        w,
-		h:        h,
+		snapshot:    p.session.Snapshot(),
+		opts:        opts,
+		w:           w,
+		h:           h,
+		interactive: interactive,
 	}
 
 	p.mu.Lock()
@@ -272,10 +295,12 @@ func (p *presenter) requestFrame() {
 	p.seq++
 	job.seq = p.seq
 	job.ctx, job.cancel = context.WithCancel(p.baseCtx)
-	if p.latestCancel != nil {
-		p.latestCancel()
+	if p.activeCancel != nil && (!interactive || !p.activeInteract) {
+		p.activeCancel()
 	}
-	p.latestCancel = job.cancel
+	if p.pending != nil {
+		p.pending.cancel()
+	}
 	p.pending = job
 	p.mu.Unlock()
 
@@ -283,6 +308,15 @@ func (p *presenter) requestFrame() {
 	case p.wake <- struct{}{}:
 	default:
 	}
+}
+
+func interactiveScale(w, h int, userScale float32) float32 {
+	scale := math.Min(float64(userScale), interactiveMaxScale)
+	if w > 0 && h > 0 {
+		budgetScale := math.Sqrt(float64(interactivePixelBudget) / (float64(w) * float64(h)))
+		scale = math.Min(scale, budgetScale)
+	}
+	return float32(scale)
 }
 
 func (p *presenter) physicalSize() (int, int) {
@@ -316,6 +350,11 @@ func (p *presenter) teardownMain() {
 		return
 	}
 	p.mainCleaned = true
+	if p.idleCancel != nil {
+		p.idleCancel()
+		p.idleCancel = nil
+	}
+	p.interacting = false
 	p.presented = nil
 	p.bitmap = nil
 	p.hasFrame = false
@@ -338,6 +377,13 @@ func (p *presenter) runWorker() {
 			p.mu.Lock()
 			job := p.pending
 			p.pending = nil
+			if job != nil {
+				p.activeCancel = job.cancel
+				p.activeInteract = job.interactive
+			} else {
+				p.activeCancel = nil
+				p.activeInteract = false
+			}
 			p.mu.Unlock()
 			if job == nil {
 				break
@@ -349,17 +395,21 @@ func (p *presenter) runWorker() {
 
 func (p *presenter) renderOne(job *renderJob) {
 	if job.ctx.Err() != nil {
+		job.cancel()
 		return
 	}
 	var buf *image.RGBA
 	select {
 	case <-p.stopCh:
+		job.cancel()
 		return
 	case <-job.ctx.Done():
+		job.cancel()
 		return
 	case buf = <-p.slots:
 	}
 	if job.ctx.Err() != nil {
+		job.cancel()
 		p.slots <- buf
 		return
 	}
@@ -382,17 +432,24 @@ func (p *presenter) renderOne(job *renderJob) {
 // until the next Bitmap.Update; the previously presented buffer (when
 // non-nil, since the initial nil holds no token) is returned to slots only
 // after that next Update replaces it.
-func shouldPresent(err error, ctxErr error, closed bool, seq, currentSeq, appliedSeq uint64) bool {
-	return !closed && err == nil && ctxErr == nil && seq == currentSeq && seq > appliedSeq
+func shouldPresent(err error, ctxErr error, closed bool, seq, currentSeq, appliedSeq uint64, interactive bool) bool {
+	if closed || err != nil || ctxErr != nil || seq > currentSeq || seq <= appliedSeq {
+		return false
+	}
+	return interactive || seq == currentSeq
 }
 
 func (p *presenter) deliver(job *renderJob, buf *image.RGBA, err error) {
+	ctxErr := job.ctx.Err()
+	if job.cancel != nil {
+		job.cancel()
+	}
 	p.mu.Lock()
 	closed := p.closed
 	currentSeq := p.seq
 	p.mu.Unlock()
 
-	if !shouldPresent(err, job.ctx.Err(), closed, job.seq, currentSeq, p.appliedSeq) {
+	if !shouldPresent(err, ctxErr, closed, job.seq, currentSeq, p.appliedSeq, job.interactive) {
 		p.slots <- buf
 		return
 	}
@@ -410,6 +467,30 @@ func (p *presenter) deliver(job *renderJob, buf *image.RGBA, err error) {
 func (p *presenter) resetPointer() {
 	p.pressed = false
 	p.dragging = false
+}
+
+func (p *presenter) noteInteractiveInput() {
+	p.interacting = true
+	if p.idleCancel != nil {
+		p.idleCancel()
+	}
+	p.idleCancel = p.ctxUI.After(interactiveIdleDelay, func() {
+		p.idleCancel = nil
+		if !p.interacting {
+			return
+		}
+		p.interacting = false
+		p.requestFrame()
+	})
+}
+
+func (p *presenter) endInteraction() {
+	p.interacting = false
+	if p.idleCancel != nil {
+		p.idleCancel()
+		p.idleCancel = nil
+	}
+	p.requestFrame()
 }
 
 func (p *presenter) onPointer(ev ui.PointerEvent) {
@@ -447,7 +528,8 @@ func (p *presenter) onPointer(ev ui.PointerEvent) {
 			cam = orbitCamera(cam, dx, dy)
 		}
 		p.session.SetCamera(cam)
-		p.requestFrame()
+		p.noteInteractiveInput()
+		p.requestInteractiveFrame()
 	case ui.PointerRelease:
 		if ev.Button != 0 || !p.pressed {
 			return
@@ -455,13 +537,21 @@ func (p *presenter) onPointer(ev ui.PointerEvent) {
 		dx, dy := ev.X-p.pressX, ev.Y-p.pressY
 		withinSlop := dx*dx+dy*dy <= p.clickSlop*p.clickSlop
 		wasDrag := p.dragging || !withinSlop
+		wasInteracting := p.dragging || p.interacting
 		p.resetPointer()
+		if wasInteracting {
+			p.endInteraction()
+		}
 		if !wasDrag && p.onClick != nil &&
 			ev.X >= 0 && ev.X <= p.vp.w && ev.Y >= 0 && ev.Y <= p.vp.h {
 			p.onClick(ev.X, ev.Y)
 		}
 	case ui.PointerCancel:
+		wasInteracting := p.dragging || p.interacting
 		p.resetPointer()
+		if wasInteracting {
+			p.endInteraction()
+		}
 	}
 }
 
@@ -471,6 +561,7 @@ func (p *presenter) onScroll(ev ui.ScrollEvent) bool {
 	}
 	cam := zoomCamera(p.session.Snapshot().Camera, ev.DY)
 	p.session.SetCamera(cam)
-	p.requestFrame()
+	p.noteInteractiveInput()
+	p.requestInteractiveFrame()
 	return true
 }

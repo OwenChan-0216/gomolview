@@ -431,13 +431,14 @@ func TestShouldPresentSequenceMatrix(t *testing.T) {
 	baseErr := errors.New("render failed")
 
 	cases := []struct {
-		name       string
-		err        error
-		ctxErr     error
-		closed     bool
-		seq, cur   uint64
-		appliedSeq uint64
-		want       bool
+		name        string
+		err         error
+		ctxErr      error
+		closed      bool
+		seq, cur    uint64
+		appliedSeq  uint64
+		interactive bool
+		want        bool
 	}{
 		{name: "newest sequence applies", seq: 3, cur: 3, appliedSeq: 1, want: true},
 		{name: "out-of-order older delivery after newer frame is dropped", seq: 2, cur: 3, appliedSeq: 2, want: false},
@@ -447,10 +448,14 @@ func TestShouldPresentSequenceMatrix(t *testing.T) {
 		{name: "render error dropped", err: baseErr, seq: 4, cur: 4, appliedSeq: 1, want: false},
 		{name: "canceled job dropped", ctxErr: context.Canceled, seq: 4, cur: 4, appliedSeq: 1, want: false},
 		{name: "unmounted dropped", closed: true, seq: 4, cur: 4, appliedSeq: 1, want: false},
+		{name: "interactive completion newer than applied presents despite newer pending request", seq: 2, cur: 5, appliedSeq: 1, interactive: true, want: true},
+		{name: "interactive completion older than applied frame dropped", seq: 2, cur: 5, appliedSeq: 3, interactive: true, want: false},
+		{name: "interactive canceled completion dropped", ctxErr: context.Canceled, seq: 2, cur: 5, appliedSeq: 1, interactive: true, want: false},
+		{name: "interactive completion after unmount dropped", closed: true, seq: 2, cur: 5, appliedSeq: 1, interactive: true, want: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := shouldPresent(tc.err, tc.ctxErr, tc.closed, tc.seq, tc.cur, tc.appliedSeq); got != tc.want {
+			if got := shouldPresent(tc.err, tc.ctxErr, tc.closed, tc.seq, tc.cur, tc.appliedSeq, tc.interactive); got != tc.want {
 				t.Fatalf("shouldPresent = %v, want %v", got, tc.want)
 			}
 		})
