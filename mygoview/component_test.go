@@ -279,6 +279,12 @@ func TestMainThreadPresentationAndIdleAtRest(t *testing.T) {
 	defer tt.Close()
 	p := onlyPresenter(t, c)
 	settleLatest(t, tt, p)
+	for len(f.started) > 0 {
+		<-f.started
+	}
+	f.mu.Lock()
+	f.gated = true
+	f.mu.Unlock()
 
 	if bw, bh := p.bitmap.Size(); bw != 120 || bh != 80 {
 		t.Fatalf("bitmap size = %dx%d, want 120x80 physical px", bw, bh)
@@ -291,7 +297,12 @@ func TestMainThreadPresentationAndIdleAtRest(t *testing.T) {
 	s.SetCamera(orbitCamera(s.Snapshot().Camera, 30, 10))
 	c.Invalidate()
 	tt.Frame() // runs requestFrame on main; worker renders asynchronously afterwards
+	pending := awaitStarted(t, f)
 	seqWant := currentSeq(p)
+	if p.appliedSeq != appliedBefore {
+		t.Fatalf("frame applied while render was still blocked: appliedSeq %d -> %d", appliedBefore, p.appliedSeq)
+	}
+	f.release(pending)
 	waitPostedSeq(t, p, seqWant)
 	if p.appliedSeq != appliedBefore {
 		t.Fatalf("frame applied before main-thread pump: appliedSeq %d -> %d", appliedBefore, p.appliedSeq)
