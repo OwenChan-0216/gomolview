@@ -1,4 +1,4 @@
-// Command gomolview renders molecular and crystallographic structures without a window.
+// Command gomolview renders molecular and crystallographic structures as PNG images or in a native window.
 package main
 
 import (
@@ -32,11 +32,15 @@ func run(args []string) error {
 	height := flags.Int("height", 720, "output height in physical pixels")
 	cells := flags.Int("cells", 1, "uniform supercell multiplier")
 	scale := flags.Float64("scale", 1, "internal render scale in (0,1]")
+	window := flags.Bool("window", false, "open the native MyGo viewer window")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *input == "" || *output == "" {
-		return fmt.Errorf("input and out are required")
+	if *input == "" {
+		return fmt.Errorf("input is required")
+	}
+	if *output == "" && !*window {
+		return fmt.Errorf("out is required without -window")
 	}
 	if *width <= 0 || *height <= 0 {
 		return fmt.Errorf("width and height must be positive")
@@ -58,6 +62,10 @@ func run(args []string) error {
 		Supercell: [3]int{*cells, *cells, *cells},
 	}); err != nil {
 		return fmt.Errorf("compile scene: %w", err)
+	}
+
+	if *window {
+		return runWindow(session, filepath.Base(*input), *width, *height, float32(*scale))
 	}
 
 	dst := image.NewRGBA(image.Rect(0, 0, *width, *height))
