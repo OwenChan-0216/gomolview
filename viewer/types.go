@@ -77,7 +77,8 @@ type Snapshot struct {
 	Style      Style
 	Selection  Selection
 
-	scene *scene.Scene
+	scene    *scene.Scene
+	sceneErr error
 }
 
 // Quality identifies the rendering quality budget.

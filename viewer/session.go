@@ -14,28 +14,38 @@ var ErrNilStructure = errors.New("viewer: nil structure")
 // Session owns the mutable state of one viewer document. Its methods are safe
 // for concurrent use. The structure passed to NewSession must remain immutable.
 type Session struct {
-	mu        sync.RWMutex
-	revision  uint64
-	epoch     chem.ModelEpoch
-	structure *chem.Structure
-	camera    Camera
-	style     Style
-	selection Selection
-	scene     *scene.Scene
+	mu          sync.RWMutex
+	revision    uint64
+	epoch       chem.ModelEpoch
+	structure   *chem.Structure
+	camera      Camera
+	style       Style
+	selection   Selection
+	sceneParams SceneParams
+	scene       *scene.Scene
+	sceneErr    error
 }
 
-// NewSession creates a session at Revision 1.
+// NewSession creates a session at Revision 1 and compiles its initial scene.
+// A zero Camera selects an orthographic camera fitted to the initial scene.
 func NewSession(structure *chem.Structure, camera Camera, style Style) (*Session, error) {
 	if structure == nil {
 		return nil, ErrNilStructure
 	}
-	return &Session{
+	s := &Session{
 		revision:  1,
 		epoch:     structure.Epoch,
 		structure: structure,
 		camera:    camera,
 		style:     style,
-	}, nil
+	}
+	if err := s.recompileLocked(); err != nil {
+		return nil, err
+	}
+	if s.camera == (Camera{}) {
+		s.camera = fitSceneCamera(s.scene)
+	}
+	return s, nil
 }
 
 // Structure returns the immutable structure owned by the session.
@@ -57,6 +67,7 @@ func (s *Session) Snapshot() Snapshot {
 		Style:      s.style,
 		Selection:  s.selection.clone(),
 		scene:      s.scene,
+		sceneErr:   s.sceneErr,
 	}
 }
 
@@ -80,6 +91,7 @@ func (s *Session) SetStyle(style Style) {
 	}
 	s.style = style
 	s.revision++
+	s.sceneErr = s.recompileLocked()
 }
 
 // SetSelection replaces the selection and increments the revision.
@@ -89,4 +101,5 @@ func (s *Session) SetSelection(selection Selection) {
 	defer s.mu.Unlock()
 	s.selection = selection.clone()
 	s.revision++
+	s.sceneErr = s.recompileLocked()
 }
