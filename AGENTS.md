@@ -10,6 +10,18 @@ GoMolView is a pure Go molecular, crystal, and polymer viewer. Release builds mu
 - `mygoview`: MyGo component adapter. `cmd/gomolview` may also use MyGo for window lifecycle.
 - Import restrictions, forbidden APIs, formatting, and Go checks are defined in `.golangci.yml` and must stay green.
 
+## Guidance and delivery workflow
+
+- Before development, the main agent and every delegated coding agent must read the documents relevant to the task. For MyGo work, read the official `maintenance` guide; for UI automation, also read `automation`; for native modules, read `native-modules` only when that work is explicitly approved.
+- Use the pinned MyGo version when reading guides and checking APIs:
+  ```sh
+  go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.15 skills
+  go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.15 skills get maintenance
+  go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.15 skills get automation
+  go list -m -f '{{.Dir}}' github.com/egoist/mygo
+  ```
+- Commit each reviewed, self-contained change as an atomic local commit, then push the corresponding branch to GitHub after the required checks pass. Keep generated artifacts and `docs/reference/` out of commits.
+
 ## Required verification
 
 Run from the repository root with the locked Go toolchain:
