@@ -1,0 +1,2 @@
+go test fuzz v1
+string("dAtA_ _Cell_length_A 1 _Cell_length_B 1 _Cell_length_C 1 _Cell_Angle_AlphA 77 _Cell_Angle_BetA 90  _Cell_Angle_gAmmA 15 loop_ _0 _Atom_site_tYpe_sYmBol _Atom_site_CArtn_X _Atom_site_CArtn_Y _Atom_site_CArtn_Z _ 0 0 0 0 0 0 0 B 0 0 0 0")
