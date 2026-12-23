@@ -2,8 +2,14 @@ package raster
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"image"
+	"math"
+	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/OwenChan-0216/gomolview/internal/scene"
 )
@@ -97,17 +103,29 @@ func makeBenchmarkScene() (*scene.Scene, Camera) {
 func BenchmarkRender(b *testing.B) {
 	s, cam := makeBenchmarkScene()
 	cases := []struct {
+		w, h    int
 		name    string
 		scale   float32
 		workers int
 	}{
-		{"1280x720_scale1_workers1", 1, 1},
-		{"1280x720_scale1_workers_auto", 1, 0},
-		{"1280x720_scale0.5_workers_auto", 0.5, 0},
+		{1280, 720, "1280x720_scale1_workers1", 1, 1},
+		{1280, 720, "1280x720_scale1_workers_auto", 1, 0},
+		{1280, 720, "1280x720_scale0.5_workers_auto", 0.5, 0},
+	}
+	for _, dims := range [][2]int{{1920, 1080}, {3840, 2160}} {
+		for _, scale := range []float32{1, 0.75, 0.5, 0.35} {
+			w, h := dims[0], dims[1]
+			cases = append(cases, struct {
+				w, h    int
+				name    string
+				scale   float32
+				workers int
+			}{w, h, fmt.Sprintf("%dx%d_scale%g_workers_auto", w, h, scale), scale, 0})
+		}
 	}
 	for _, tc := range cases {
 		b.Run(tc.name, func(b *testing.B) {
-			const w, h = 1280, 720
+			w, h := tc.w, tc.h
 			dst := image.NewRGBA(image.Rect(0, 0, w, h))
 			r := NewRenderer()
 			opts := Options{Scale: tc.scale, Background: [4]float32{0.03, 0.04, 0.06, 1}, Workers: tc.workers}
@@ -118,6 +136,7 @@ func BenchmarkRender(b *testing.B) {
 			b.SetBytes(int64(w * h * 4))
 			b.ReportAllocs()
 			b.ResetTimer()
+			reportPixelCounts(b, w, h, tc.scale)
 			for i := 0; i < b.N; i++ {
 				if err := r.Render(ctx, dst, s, cam, opts); err != nil {
 					b.Fatalf("Render: %v", err)
@@ -125,6 +144,114 @@ func BenchmarkRender(b *testing.B) {
 			}
 		})
 	}
+}
+
+func BenchmarkInteractivePixelBudget(b *testing.B) {
+	s, cam := makeBenchmarkScene()
+	ctx := context.Background()
+	for _, dims := range [][2]int{{1920, 1080}, {3840, 2160}} {
+		for _, budgetMP := range []float64{0.5, 1, 1.5} {
+			w, h := dims[0], dims[1]
+			scale := float32(math.Sqrt(budgetMP * 1e6 / float64(w*h)))
+			b.Run(fmt.Sprintf("%dx%d_budget%gMP", w, h, budgetMP), func(b *testing.B) {
+				dst := image.NewRGBA(image.Rect(0, 0, w, h))
+				r := NewRenderer()
+				opts := Options{Scale: scale, Background: [4]float32{0.03, 0.04, 0.06, 1}}
+				if err := r.Render(ctx, dst, s, cam, opts); err != nil {
+					b.Fatalf("warm-up Render: %v", err)
+				}
+				b.SetBytes(int64(w * h * 4))
+				b.ReportAllocs()
+				b.ResetTimer()
+				reportPixelCounts(b, w, h, scale)
+				for i := 0; i < b.N; i++ {
+					if err := r.Render(ctx, dst, s, cam, opts); err != nil {
+						b.Fatalf("Render: %v", err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func BenchmarkRenderCancel(b *testing.B) {
+	s, cam := makeBenchmarkScene()
+	for _, tc := range []struct {
+		w, h  int
+		scale float32
+	}{
+		{1920, 1080, 0.5},
+		{3840, 2160, 0.35},
+		{3840, 2160, 1},
+	} {
+		b.Run(fmt.Sprintf("pre_canceled/%dx%d_scale%g", tc.w, tc.h, tc.scale), func(b *testing.B) {
+			dst := image.NewRGBA(image.Rect(0, 0, tc.w, tc.h))
+			r := NewRenderer()
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			opts := Options{Scale: tc.scale}
+			b.ReportAllocs()
+			b.ResetTimer()
+			reportPixelCounts(b, tc.w, tc.h, tc.scale)
+			for i := 0; i < b.N; i++ {
+				if err := r.Render(ctx, dst, s, cam, opts); !errors.Is(err, context.Canceled) {
+					b.Fatalf("Render error = %v, want context.Canceled", err)
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("in_flight/%dx%d_scale%g", tc.w, tc.h, tc.scale), func(b *testing.B) {
+			dst := image.NewRGBA(image.Rect(0, 0, tc.w, tc.h))
+			r := NewRenderer()
+			opts := Options{Scale: tc.scale}
+			ctx := context.Background()
+			var start time.Time
+			durations := make([]time.Duration, 5)
+			for i := range durations {
+				start := time.Now()
+				if err := r.Render(ctx, dst, s, cam, opts); err != nil {
+					b.Fatal(err)
+				}
+				durations[i] = time.Since(start)
+			}
+			slices.Sort(durations)
+			delay := durations[len(durations)/2] / 2
+			if delay < 200*time.Microsecond {
+				delay = 200 * time.Microsecond
+			}
+			b.ReportAllocs()
+			var canceledAt atomic.Int64
+			var cancelToReturnNs int64
+			b.ResetTimer()
+			reportPixelCounts(b, tc.w, tc.h, tc.scale)
+			b.ReportMetric(float64(delay)/float64(time.Millisecond), "cancel-delay-ms")
+			for i := 0; i < b.N; i++ {
+				runCtx, cancel := context.WithCancel(ctx)
+				timer := time.AfterFunc(delay, func() {
+					canceledAt.Store(time.Now().UnixNano())
+					cancel()
+				})
+				start = time.Now()
+				err := r.Render(runCtx, dst, s, cam, opts)
+				elapsed := time.Since(start)
+				timer.Stop()
+				cancel()
+				if !errors.Is(err, context.Canceled) {
+					b.Fatalf("Render error = %v, want context.Canceled (elapsed %v, delay %v)", err, elapsed, delay)
+				}
+				cancelToReturnNs += time.Now().UnixNano() - canceledAt.Load()
+			}
+			b.StopTimer()
+			b.ReportMetric(float64(cancelToReturnNs)/float64(b.N), "cancel-return-ns")
+		})
+	}
+}
+
+func reportPixelCounts(b *testing.B, w, h int, scale float32) {
+	b.Helper()
+	iw := max(1, int(math.Round(float64(w)*float64(scale))))
+	ih := max(1, int(math.Round(float64(h)*float64(scale))))
+	b.ReportMetric(float64(w*h)/1e6, "physical-MP")
+	b.ReportMetric(float64(iw*ih)/1e6, "internal-MP")
 }
 
 func BenchmarkPick(b *testing.B) {

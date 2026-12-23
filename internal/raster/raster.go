@@ -2,6 +2,7 @@ package raster
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"image"
 	"math"
@@ -11,7 +12,10 @@ import (
 	"github.com/OwenChan-0216/gomolview/internal/scene"
 )
 
-const maxWorkers = 64
+const (
+	maxWorkers          = 64
+	parallelRowMinPixel = 1 << 18
+)
 
 var (
 	// ErrNilScene reports a nil scene snapshot.
@@ -155,6 +159,19 @@ func (r *Renderer) Render(ctx context.Context, dst *image.RGBA, s *scene.Scene, 
 		r.rowY[y] = (0.5 - (float64(y)+0.5)/float64(ih)) * basis.orthoH
 	}
 
+	if err := r.renderBands(ctx, s, basis, iw, ih, w, norm); err != nil {
+		return err
+	}
+	if err := r.resolve(ctx, w, h, iw, ih, norm.workers); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return r.copyToDestination(ctx, dst, norm.workers)
+}
+
+func (r *Renderer) renderBands(ctx context.Context, s *scene.Scene, basis viewBasis, iw, ih, physW int, norm normalizedOptions) error {
 	workerCount := min(norm.workers, ih)
 	if cap(r.bandErrs) < workerCount {
 		r.bandErrs = make([]error, workerCount)
@@ -173,11 +190,11 @@ func (r *Renderer) Render(ctx context.Context, dst *image.RGBA, s *scene.Scene, 
 		wg.Add(1)
 		go func(index, top, bottom int) {
 			defer wg.Done()
-			r.bandErrs[index] = r.renderBand(ctx, s, basis, iw, ih, w, top, bottom, norm.background)
+			r.bandErrs[index] = r.renderBand(ctx, s, basis, iw, ih, physW, top, bottom, norm.background)
 		}(i, y0, y1)
 	}
 	lastTop := (workerCount - 1) * bandRows
-	r.bandErrs[workerCount-1] = r.renderBand(ctx, s, basis, iw, ih, w, lastTop, ih, norm.background)
+	r.bandErrs[workerCount-1] = r.renderBand(ctx, s, basis, iw, ih, physW, lastTop, ih, norm.background)
 	wg.Wait()
 
 	if err := ctx.Err(); err != nil {
@@ -188,17 +205,65 @@ func (r *Renderer) Render(ctx context.Context, dst *image.RGBA, s *scene.Scene, 
 			return r.bandErrs[i]
 		}
 	}
+	return nil
+}
 
-	r.resolve(w, h, iw, ih)
-	if err := ctx.Err(); err != nil {
-		return err
+func (r *Renderer) copyToDestination(ctx context.Context, dst *image.RGBA, workers int) error {
+	bounds := dst.Bounds()
+	w, h := bounds.Dx(), bounds.Dy()
+	if workers <= 1 || h <= 1 || w*h < parallelRowMinPixel {
+		r.copyRows(dst, bounds, 0, h)
+		return ctx.Err()
 	}
-	for y := 0; y < h; y++ {
+	return r.runRowBands(ctx, h, workers, func(top, bottom int) error {
+		r.copyRows(dst, bounds, top, bottom)
+		return nil
+	})
+}
+
+func (r *Renderer) copyRows(dst *image.RGBA, bounds image.Rectangle, top, bottom int) {
+	w := bounds.Dx()
+	for y := top; y < bottom; y++ {
 		srcStart := y * w * 4
 		dstStart := dst.PixOffset(bounds.Min.X, bounds.Min.Y+y)
 		copy(dst.Pix[dstStart:dstStart+w*4], r.staging[srcStart:srcStart+w*4])
 	}
-	return ctx.Err()
+}
+
+func (r *Renderer) runRowBands(ctx context.Context, rows, workers int, fn func(top, bottom int) error) error {
+	workerCount := min(workers, rows)
+
+	if cap(r.bandErrs) < workerCount {
+		r.bandErrs = make([]error, workerCount)
+	} else {
+		r.bandErrs = r.bandErrs[:workerCount]
+	}
+	for i := range r.bandErrs {
+		r.bandErrs[i] = nil
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < workerCount-1; i++ {
+		top := i * rows / workerCount
+		bottom := (i + 1) * rows / workerCount
+		wg.Add(1)
+		go func(index, top, bottom int) {
+			defer wg.Done()
+			r.bandErrs[index] = fn(top, bottom)
+		}(i, top, bottom)
+	}
+	r.bandErrs[workerCount-1] = fn((workerCount-1)*rows/workerCount, rows)
+	wg.Wait()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for i := 0; i < workerCount; i++ {
+		if r.bandErrs[i] != nil {
+			return r.bandErrs[i]
+		}
+	}
+	return nil
 }
 
 // Pick casts a ray through physical pixel (x, y) (zero-based from the top-left
@@ -657,25 +722,38 @@ func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBas
 	return ctx.Err()
 }
 
-func (r *Renderer) resolve(w, h, iw, ih int) {
+func (r *Renderer) resolve(ctx context.Context, w, h, iw, ih, workers int) error {
+	if workers <= 1 || h <= 1 || w*h < parallelRowMinPixel {
+		return r.resolveRows(ctx, w, h, iw, ih, 0, h)
+	}
+	return r.runRowBands(ctx, h, workers, func(top, bottom int) error {
+		return r.resolveRows(ctx, w, h, iw, ih, top, bottom)
+	})
+}
+
+func (r *Renderer) resolveRows(ctx context.Context, w, h, iw, ih, y0, y1 int) error {
 	// For Scale <= 1, internal resolution never exceeds physical resolution, so
 	// each destination pixel advances the source index by zero or one step.
 	denX := 2 * w
 	remX0 := iw % denX
 	ix0 := iw / denX
-	for y := 0; y < h; y++ {
+	for y := y0; y < y1; y++ {
+		if (y-y0)&15 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
 		iy := min(ih-1, (2*y+1)*ih/(2*h))
 		src := r.pixels[iy*iw : iy*iw+iw]
 		dst := r.staging[y*w*4 : (y+1)*w*4]
+		if iw == w {
+			packRow(dst, src)
+			continue
+		}
 		ix := ix0
 		rem := remX0
-		for x := 0; x < w; x++ {
-			p := src[ix]
-			o := x * 4
-			dst[o+0] = p.r
-			dst[o+1] = p.g
-			dst[o+2] = p.b
-			dst[o+3] = p.a
+		for o := 0; o+4 <= len(dst); o += 4 {
+			putPixel(dst[o:o+4], src[ix])
 			rem += 2 * iw
 			if rem >= denX {
 				rem -= denX
@@ -683,6 +761,17 @@ func (r *Renderer) resolve(w, h, iw, ih int) {
 			}
 		}
 	}
+	return ctx.Err()
+}
+
+func packRow(dst []byte, src []pixel) {
+	for i, p := range src {
+		putPixel(dst[4*i:4*i+4], p)
+	}
+}
+
+func putPixel(dst []byte, p pixel) {
+	binary.LittleEndian.PutUint32(dst[:4], uint32(p.r)|uint32(p.g)<<8|uint32(p.b)<<16|uint32(p.a)<<24)
 }
 
 func pixelRange(lo, hi float64, size int) (int, int, bool) {

@@ -421,6 +421,79 @@ func TestCancellationLeavesDestinationUntouched(t *testing.T) {
 	}
 }
 
+func TestResolveNearestNeighborMapping(t *testing.T) {
+	t.Parallel()
+	s, cam := complexTestScene()
+	for _, dims := range [][2]int{{1025, 513}, {37, 29}} {
+		for _, scale := range []float32{1, 0.75, 0.5, 0.35, 0.37} {
+			w, h := dims[0], dims[1]
+			iw := max(1, int(math.Round(float64(w)*float64(scale))))
+			ih := max(1, int(math.Round(float64(h)*float64(scale))))
+			base := image.NewRGBA(image.Rect(0, 0, w+40, h+30))
+			sub := base.SubImage(image.Rect(13, 7, 13+w, 7+h)).(*image.RGBA)
+			r := NewRenderer()
+			if err := r.Render(context.Background(), sub, s, cam, Options{Scale: scale, Workers: 7}); err != nil {
+				t.Fatalf("%dx%d scale=%g: Render: %v", w, h, scale, err)
+			}
+			for y := 0; y < h; y++ {
+				iy := min(ih-1, (2*y+1)*ih/(2*h))
+				for x := 0; x < w; x++ {
+					ix := min(iw-1, (2*x+1)*iw/(2*w))
+					p := r.pixels[iy*iw+ix]
+					o := sub.PixOffset(13+x, 7+y)
+					got := [4]byte{sub.Pix[o], sub.Pix[o+1], sub.Pix[o+2], sub.Pix[o+3]}
+					want := [4]byte{p.r, p.g, p.b, p.a}
+					if got != want {
+						t.Fatalf("%dx%d scale=%g (%d,%d): pixel = %v, want %v", w, h, scale, x, y, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+type countingCancelContext struct {
+	context.Context
+	calls    int
+	cancelAt int
+}
+
+func (c *countingCancelContext) Err() error {
+	c.calls++
+	if c.cancelAt > 0 && c.calls >= c.cancelAt {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestLateCancellationLeavesDestinationUntouched(t *testing.T) {
+	s, cam := complexTestScene()
+	const w, h = 1025, 513
+	r := NewRenderer()
+	measure := &countingCancelContext{Context: context.Background()}
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	if err := r.Render(measure, dst, s, cam, Options{Scale: 0.35, Workers: 1}); err != nil {
+		t.Fatal(err)
+	}
+	resolveChecks := 1 + (h-1)/16 + 1
+	for k := 0; k < resolveChecks; k++ {
+		ctx := &countingCancelContext{Context: context.Background(), cancelAt: measure.calls - 1 - k}
+		canceledDst := image.NewRGBA(image.Rect(0, 0, w, h))
+		for i := range canceledDst.Pix {
+			canceledDst.Pix[i] = 0x5a
+		}
+		err := r.Render(ctx, canceledDst, s, cam, Options{Scale: 0.35, Workers: 1})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("k=%d: Render error = %v, want context.Canceled", k, err)
+		}
+		for i, b := range canceledDst.Pix {
+			if b != 0x5a {
+				t.Fatalf("k=%d: canceled render modified destination byte %d", k, i)
+			}
+		}
+	}
+}
+
 func TestConcurrentRenderAndPick(t *testing.T) {
 	t.Parallel()
 	s, cam := complexTestScene()
