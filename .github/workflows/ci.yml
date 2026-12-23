@@ -47,7 +47,7 @@ jobs:
       - name: Build without cgo
         env:
           CGO_ENABLED: '0'
-        run: go build -mod=readonly ./...
+        run: go build -tags=mygo_nowebview -mod=readonly ./...
       - name: Audit project cgo files
         shell: bash
         run: |
@@ -103,4 +103,4 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '0'
-        run: go build -mod=readonly ./...
+        run: go build -tags=mygo_nowebview -mod=readonly ./...

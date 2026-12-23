@@ -59,7 +59,7 @@ jobs:
             executable="$name"
             archive="${name}.tar.gz"
           fi
-          go build -trimpath -ldflags="-s -w" -o "dist/${executable}" ./cmd/gomolview
+          go build -tags=mygo_nowebview -trimpath -ldflags="-s -w" -o "dist/${executable}" ./cmd/gomolview
           if [[ "$GOOS" == "windows" ]]; then
             python3 -c 'import pathlib, zipfile; p=pathlib.Path("dist")/"'"${executable}"'"; z=zipfile.ZipFile(pathlib.Path("artifacts")/"'"${archive}"'", "w", zipfile.ZIP_DEFLATED); z.write(p, p.name); z.close()'
           else
