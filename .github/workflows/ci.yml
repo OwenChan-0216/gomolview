@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache: true
+      - name: Verify module checksums
+        run: go mod verify
+      - name: Check module files
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+      - name: Verify linter configuration
+        run: go tool golangci-lint config verify
+      - name: Run linters
+        env:
+          CGO_ENABLED: '1'
+        run: go tool golangci-lint run ./...
+      - name: Run tests without cgo
+        env:
+          CGO_ENABLED: '0'
+        run: go test -count=1 ./...
+      - name: Build without cgo
+        env:
+          CGO_ENABLED: '0'
+        run: go build -mod=readonly ./...
+      - name: Audit project cgo files
+        shell: bash
+        run: |
+          set -euo pipefail
+          files="$(CGO_ENABLED=1 go list -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...)"
+          if [[ -n "$files" ]]; then
+            echo "Unexpected CgoFiles:" >&2
+            echo "$files" >&2
+            exit 1
+          fi
+
+  race:
+    name: Race detector
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache: true
+      - name: Run race-enabled tests
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race -count=1 ./...
+
+  cross-build:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        goos:
+          - windows
+          - darwin
+          - linux
+        goarch:
+          - amd64
+          - arm64
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache: true
+      - name: Cross-compile packages
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+        run: go build -mod=readonly ./...

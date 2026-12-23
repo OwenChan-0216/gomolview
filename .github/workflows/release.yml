@@ -1,0 +1,110 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: Verify release commit
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Package ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        goos:
+          - windows
+          - darwin
+          - linux
+        goarch:
+          - amd64
+          - arm64
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache: true
+      - name: Build and archive executable
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          name="gomolview-${GOOS}-${GOARCH}"
+          mkdir -p dist artifacts
+          if [[ "$GOOS" == "windows" ]]; then
+            executable="${name}.exe"
+            archive="${name}.zip"
+          else
+            executable="$name"
+            archive="${name}.tar.gz"
+          fi
+          go build -trimpath -ldflags="-s -w" -o "dist/${executable}" ./cmd/gomolview
+          if [[ "$GOOS" == "windows" ]]; then
+            python3 -c 'import pathlib, zipfile; p=pathlib.Path("dist")/"'"${executable}"'"; z=zipfile.ZipFile(pathlib.Path("artifacts")/"'"${archive}"'", "w", zipfile.ZIP_DEFLATED); z.write(p, p.name); z.close()'
+          else
+            tar -C dist -czf "artifacts/${archive}" "$executable"
+          fi
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: gomolview-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Generate checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum gomolview-* > SHA256SUMS
+      - name: Create or update release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          prerelease=""
+          if [[ "$tag" == *-* ]]; then
+            prerelease="--prerelease"
+          fi
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" release/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" release/* --repo "$GITHUB_REPOSITORY" --generate-notes $prerelease
+          fi
