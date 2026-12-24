@@ -51,6 +51,53 @@ func FuzzParseXYZ(f *testing.F) {
 	})
 }
 
+func FuzzParseExtXYZ(f *testing.F) {
+	for _, s := range []string{
+		"3\nLattice=\"8.0 0.0 0.0 0.4 7.5 0.0 0.1 0.3 9.2\" Properties=species:S:1:pos:R:3 pbc=\"T T F\"\nO 0 0 0\nH 1 0 0\nH 0 1 0\n",
+		"1\nProperties=id:I:1:pos:R:3:species:S:1 42 0.1 0.2 0.3 Si\n",
+		"0\nProperties=species:S:1:pos:R:3\n",
+		"1\nProperties=species:S:1:pos:R:3 Lattice='5 0 0 0 5 0 0 0 5'\nC 'x' 0 0\n",
+		"1\nProperties=species:S:1:pos:R:3 unclosed=\"abc\nC 0 0 0\n",
+	} {
+		f.Add(s)
+	}
+
+	f.Fuzz(func(t *testing.T, input string) {
+		s, err := chem.ParseExtXYZ(context.Background(), strings.NewReader(input), chem.Limits{
+			MaxBytes: 1 << 20, MaxAtoms: 2000, MaxBonds: 50000,
+		})
+		if err != nil {
+			if s != nil {
+				t.Fatal("ParseExtXYZ returned non-nil structure alongside error")
+			}
+			return
+		}
+		if len(s.Atoms) > 2000 {
+			t.Fatalf("MaxAtoms exceeded: %d", len(s.Atoms))
+		}
+		seenID := make(map[chem.BaseCellAtomID]bool, len(s.Atoms))
+		for i, a := range s.Atoms {
+			if a.SourceSite != chem.SourceSiteID(i) || seenID[a.ID] {
+				t.Fatalf("unstable or duplicate atom identity at row %d: %+v", i, a)
+			}
+			seenID[a.ID] = true
+			for _, v := range a.Position {
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					t.Fatal("non-finite position")
+				}
+			}
+			if a.HasFractional {
+				if s.Cell == nil {
+					t.Fatal("HasFractional with nil Cell")
+				}
+				if got := s.Cell.FractionalToCartesian(a.Fractional); dist(got, a.Position) > 1e-9*math.Max(1, dist(a.Position, chem.Vec3{})) {
+					t.Fatalf("fractional/cartesian mismatch: %v vs %v", got, a.Position)
+				}
+			}
+		}
+	})
+}
+
 func FuzzParseCIF(f *testing.F) {
 	for _, path := range []string{
 		"../testdata/corpus/p1-simple-cubic.cif",
@@ -68,6 +115,8 @@ func FuzzParseCIF(f *testing.F) {
 		minimalCIFHeader + "_space_group_symop_operation_xyz '-x+1/2, y-1/3, z+1/4'\n" + atomLoopHeader + "C1 C 0.1 0.2 0.3 ?\n",
 		minimalCIFHeader + "_foo ;\ntext\n;\nloop_\n_a\n_b\n1 2\n",
 		"data_x\nloop_\n_atom_site_label\n",
+		minimalCIFHeader + "loop_\n_space_group_symop_operation_xyz\n'x,y,z'\n'-x,-y,-z'\n" + atomLoopHeader + "C1 C 0.1 0.2 0.3 1\nO1 O 0.2 0.25 0.3 1\n" + geomBondHeader + "C1 O1 1_555 2_655\n",
+		"data_meta\n_title 'skip'\n" + minimalCIFHeader + atomLoopHeader + "C1 C 0 0 0 1\n",
 	} {
 		f.Add(s)
 	}
@@ -101,6 +150,21 @@ func FuzzParseCIF(f *testing.F) {
 				if !(v >= 0 && v < 1) {
 					t.Fatalf("fractional coordinate outside [0,1): %v", v)
 				}
+			}
+		}
+		atomIDs := make(map[chem.BaseCellAtomID]bool, len(s.Atoms))
+		for _, a := range s.Atoms {
+			atomIDs[a.ID] = true
+		}
+		if len(s.Bonds) > 50000 {
+			t.Fatalf("MaxBonds exceeded by CIF bonds: %d", len(s.Bonds))
+		}
+		for i, b := range s.Bonds {
+			if b.ID != chem.BondID(i) || b.Source != chem.BondSourceFile || !atomIDs[b.From] || !atomIDs[b.To] {
+				t.Fatalf("invalid file bond in CIF structure: %+v", b)
+			}
+			if b.From == b.To && b.Shift == (chem.CellOffset{}) {
+				t.Fatalf("zero-shift self bond in CIF: %+v", b)
 			}
 		}
 		if len(s.Atoms) <= 64 {

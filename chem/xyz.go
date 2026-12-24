@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -42,7 +43,7 @@ func ParseXYZ(ctx context.Context, r io.Reader, limits Limits) (*Structure, erro
 	}
 
 	maxLine := minInt64(maxLineBytes, lim.MaxBytes)
-	lr := &xyzLineReader{r: bufio.NewReaderSize(&boundedReader{r: r, max: lim.MaxBytes}, 4096), maxLine: maxLine}
+	lr := &xyzLineReader{r: bufio.NewReaderSize(&boundedReader{r: r, max: lim.MaxBytes}, 4096), maxLine: maxLine, format: "XYZ"}
 
 	countLine, lineNum, err := lr.next()
 	if err != nil {
@@ -152,14 +153,19 @@ type xyzLineReader struct {
 	maxLine int64
 	line    int
 	buf     []byte
+	format  string
 }
 
 func (l *xyzLineReader) next() (string, int, error) {
+	format := l.format
+	if format == "" {
+		format = "XYZ"
+	}
 	l.buf = l.buf[:0]
 	for {
 		chunk, err := l.r.ReadSlice('\n')
 		if int64(len(l.buf)+len(chunk)) > l.maxLine {
-			return "", l.line + 1, parseErr("XYZ", l.line+1, 1, "line exceeds maximum length of %d bytes", l.maxLine)
+			return "", l.line + 1, parseErr(format, l.line+1, 1, "line exceeds maximum length of %d bytes", l.maxLine)
 		}
 		l.buf = append(l.buf, chunk...)
 		if err == nil {
@@ -223,6 +229,18 @@ func parseXYZElement(s string) (Element, bool) {
 		}
 	}
 	return ElementUnknown, false
+}
+
+func parseDecimalUint(s string, bits int) (uint64, error) {
+	if s == "" {
+		return 0, fmt.Errorf("empty unsigned decimal integer")
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, fmt.Errorf("invalid unsigned decimal integer %q", s)
+		}
+	}
+	return strconv.ParseUint(s, 10, bits)
 }
 
 func minInt64(a, b int64) int64 {

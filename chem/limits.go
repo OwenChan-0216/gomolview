@@ -35,8 +35,9 @@ func DefaultLimits() Limits {
 	}
 }
 
-// ParseError describes a malformed XYZ or CIF input at a 1-based line and byte
-// column. Line and Column are zero when an error applies to the stream as a whole.
+// ParseError describes a malformed XYZ, extended XYZ, or CIF input at a 1-based
+// line and byte column. Line and Column are zero when an error applies to the
+// stream as a whole.
 type ParseError struct {
 	Format string
 	Line   int

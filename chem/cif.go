@@ -19,14 +19,18 @@ import (
 // column, and exceeded budgets return a *LimitError.
 //
 // Supported CIF 1.1 subset:
-//   - One data_ block (multiple data_ blocks, global_ and save_ frames are
-//     rejected). Tags and loop_/data_ keywords are case-insensitive.
+//   - One or more data_ blocks. The unique block containing _atom_site_ tags or
+//     loops is selected; multiple candidate blocks, or multiple blocks with no
+//     atom_site block, are rejected with a *ParseError. Tags are unique within
+//     each block (duplicate tags in different blocks are allowed). global_ and
+//     save_ frames are rejected. Tags and loop_/data_ keywords are
+//     case-insensitive.
 //   - Unquoted values, single- or double-quoted strings (closing quote followed
 //     by whitespace or EOF, no multi-line quoted strings), and semicolon text
 //     fields delimited at column 1. Comments start with # between tokens.
-//   - Loops with unique tags across the block. Values must form complete rows; an
+//   - Loops with unique tags across a block. Values must form complete rows; an
 //     optional stop_ terminator is accepted only at a row boundary. At most
-//     4096 loop columns are accepted. Non-structure loops are syntax-checked and
+//     4096 loop columns are accepted. Unrelated loops are syntax-checked and
 //     streamed without retaining their rows.
 //   - Missing values . and ? (unquoted) are recognized as missing; for required
 //     coordinates or cell parameters they are errors, and for occupancy they set
@@ -51,9 +55,22 @@ import (
 //     (special positions) within 0.001 Angstrom; distinct source sites are never
 //     merged. SourceSite is the 0-based atom-site row index. Derived structures
 //     are immutable snapshots; input source sites are never modified.
+//   - Explicit _geom_bond_ loops (or scalar tags for one bond) produce Bonds
+//     with Source=BondSourceFile, Kind=BondKindUnspecified, OrderKnown=false,
+//     and dense BondID values. Endpoints use _geom_bond_atom_site_label_1/2
+//     (matched against explicit _atom_site_label), or _geom_bond_atom_site_id_1/2
+//     when label columns are absent (matched against _atom_site_id). Optional
+//     _geom_bond_site_symmetry_1/2 codes accept '.', n, n_klm (or 'n klm'), with
+//     k,l,m in 1..9 encoding translations k-5, l-5, m-5. Numeric n resolves via
+//     _space_group_symop_id (or _symmetry_equiv_pos_site_id) when supplied in the
+//     same symop item/loop, else via 1-based operation order. Unknown labels,
+//     ambiguous labels, missing '?' or malformed codes, unknown symmetry IDs,
+//     endpoints not matching a unique expanded base-cell atom (within 0.0001
+//     Angstrom), zero-shift self-bonds, and shifts outside int32 are errors;
+//     unreliable mappings are never guessed. Bond distances and bond-order/type
+//     tags are not used, and no bonds are inferred when _geom_bond_ is absent.
 //
-// ParseCIF does not infer bonds and ignores _geom_bond_ geometry tables, so Bonds
-// is empty; use InferBonds for explicit-preserving distance inference.
+// Use InferBonds for explicit-preserving distance inference.
 func ParseCIF(ctx context.Context, r io.Reader, limits Limits) (*Structure, error) {
 	if ctx == nil {
 		return nil, errors.New("chem: nil context")
@@ -70,11 +87,15 @@ func ParseCIF(ctx context.Context, r io.Reader, limits Limits) (*Structure, erro
 	}
 
 	lex := newCIFLexer(ctx, bufio.NewReaderSize(&boundedReader{r: r, max: lim.MaxBytes}, 4096))
-	block, err := parseCIFBlock(ctx, lex, lim)
+	blocks, err := parseCIFBlocks(ctx, lex, lim)
 	if err != nil {
 		if errors.Is(err, errByteLimit) {
 			return nil, limitErr("MaxBytes", lim.MaxBytes, lim.MaxBytes+1)
 		}
+		return nil, err
+	}
+	block, err := selectCIFBlock(blocks)
+	if err != nil {
 		return nil, err
 	}
 
@@ -175,11 +196,16 @@ func ParseCIF(ctx context.Context, r io.Reader, limits Limits) (*Structure, erro
 		}
 	}
 
+	bonds, err := extractCIFGeomBonds(ctx, block, lat, ops, implicitIdentity, sites, atoms, lim.MaxBonds)
+	if err != nil {
+		return nil, err
+	}
+
 	cellCopy := lat
 	return &Structure{
 		Epoch: 0,
 		Atoms: atoms,
-		Bonds: nil,
+		Bonds: bonds,
 		Cell:  &cellCopy,
 	}, nil
 }
@@ -252,6 +278,8 @@ type cifAtomSite struct {
 	frac           Fractional
 	elem           Element
 	label          string
+	atomLabel      string
+	siteID         string
 	occupancy      float64
 	occupancyKnown bool
 	line           int
@@ -313,6 +341,7 @@ func extractCIFAtomSites(block *cifBlock, lat Lattice) ([]cifAtomSite, error) {
 
 func extractAtomRows(lp *cifLoop, lat Lattice) ([]cifAtomSite, error) {
 	labelIdx := lp.colIndex("_atom_site_label")
+	idIdx := lp.colIndex("_atom_site_id")
 	typeIdx := lp.colIndex("_atom_site_type_symbol")
 	occIdx := lp.colIndex("_atom_site_occupancy")
 	fx := lp.colIndex("_atom_site_fract_x")
@@ -424,10 +453,16 @@ func extractAtomRows(lp *cifLoop, lat Lattice) ([]cifAtomSite, error) {
 			}
 		}
 
+		siteID := ""
+		if idIdx >= 0 && !row[idIdx].missing {
+			siteID = row[idIdx].text
+		}
 		sites = append(sites, cifAtomSite{
 			frac:           frac,
 			elem:           elem,
 			label:          label,
+			atomLabel:      labelText,
+			siteID:         siteID,
 			occupancy:      occ,
 			occupancyKnown: occKnown,
 			line:           row[0].line,

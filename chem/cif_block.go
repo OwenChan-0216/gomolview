@@ -45,6 +45,8 @@ func (l *cifLoop) rows() int {
 type cifBlock struct {
 	scalars map[string]cifValue
 	loops   []cifLoop
+	line    int
+	col     int
 	endLine int
 	endCol  int
 }
@@ -74,7 +76,7 @@ func (p *cifStreamParser) next() (cifToken, error) {
 	return tok, err
 }
 
-func parseCIFBlock(ctx context.Context, lex *cifLexer, lim Limits) (*cifBlock, error) {
+func parseCIFBlocks(ctx context.Context, lex *cifLexer, lim Limits) ([]*cifBlock, error) {
 	p := &cifStreamParser{lex: lex}
 	first, err := p.next()
 	if err != nil {
@@ -84,24 +86,38 @@ func parseCIFBlock(ctx context.Context, lex *cifLexer, lim Limits) (*cifBlock, e
 		return nil, parseErr("CIF", first.line, first.col, "expected a data_ block header before CIF content")
 	}
 
-	block := &cifBlock{scalars: make(map[string]cifValue)}
+	var blocks []*cifBlock
+	block := &cifBlock{scalars: make(map[string]cifValue), line: first.line, col: first.col}
 	seenTags := make(map[string]int)
 
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		peeked, err := p.peek()
+		if err != nil {
+			return nil, mapCIFStreamErr(err, lex, lim)
+		}
+		if peeked.kind == cifTokenEOF || peeked.kind == cifTokenData {
+			block.endLine = peeked.line
+			block.endCol = peeked.col
+			blocks = append(blocks, block)
+			_, _ = p.next()
+			if peeked.kind == cifTokenEOF {
+				return blocks, nil
+			}
+			block = &cifBlock{scalars: make(map[string]cifValue), line: peeked.line, col: peeked.col}
+			seenTags = make(map[string]int)
+			continue
+		}
+
 		tok, err := p.next()
 		if err != nil {
 			return nil, mapCIFStreamErr(err, lex, lim)
 		}
 		switch tok.kind {
 		case cifTokenEOF:
-			block.endLine = tok.line
-			block.endCol = tok.col
-			return block, nil
-		case cifTokenData:
-			return nil, parseErr("CIF", tok.line, tok.col, "multiple data_ blocks are not supported")
+			return nil, mapCIFStreamErr(io.EOF, lex, lim)
 		case cifTokenSave:
 			return nil, parseErr("CIF", tok.line, tok.col, "save_ frames are not supported")
 		case cifTokenGlobal:
@@ -140,6 +156,44 @@ func parseCIFBlock(ctx context.Context, lex *cifLexer, lim Limits) (*cifBlock, e
 	}
 }
 
+func selectCIFBlock(blocks []*cifBlock) (*cifBlock, error) {
+	if len(blocks) == 0 {
+		return nil, parseErr("CIF", 1, 1, "no data_ blocks found")
+	}
+	var candidates []*cifBlock
+	for _, b := range blocks {
+		if cifBlockHasAtomSite(b) {
+			candidates = append(candidates, b)
+		}
+	}
+	if len(candidates) > 1 {
+		return nil, parseErr("CIF", candidates[1].line, candidates[1].col, "ambiguous CIF: multiple data_ blocks contain _atom_site_ tags")
+	}
+	if len(candidates) == 1 {
+		return candidates[0], nil
+	}
+	if len(blocks) == 1 {
+		return blocks[0], nil
+	}
+	return nil, parseErr("CIF", blocks[1].line, blocks[1].col, "no data_ block uniquely contains _atom_site_ tags")
+}
+
+func cifBlockHasAtomSite(block *cifBlock) bool {
+	for tag := range block.scalars {
+		if isAtomSiteTag(tag) {
+			return true
+		}
+	}
+	for i := range block.loops {
+		for _, tag := range block.loops[i].tags {
+			if isAtomSiteTag(tag) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func parseCIFLoop(ctx context.Context, p *cifStreamParser, loopTok cifToken, seenTags map[string]int, lim Limits) (cifLoop, error) {
 	var tags []string
 	for {
@@ -167,6 +221,7 @@ func parseCIFLoop(ctx context.Context, p *cifStreamParser, loopTok cifToken, see
 	retain := false
 	isAtomLoop := false
 	isSymOpLoop := false
+	isGeomBondLoop := false
 	for _, tag := range tags {
 		switch {
 		case isAtomSiteTag(tag):
@@ -175,6 +230,9 @@ func parseCIFLoop(ctx context.Context, p *cifStreamParser, loopTok cifToken, see
 		case tag == "_space_group_symop_operation_xyz" || tag == "_symmetry_equiv_pos_as_xyz":
 			retain = true
 			isSymOpLoop = true
+		case isGeomBondTag(tag):
+			retain = true
+			isGeomBondLoop = true
 		}
 	}
 
@@ -225,6 +283,9 @@ func parseCIFLoop(ctx context.Context, p *cifStreamParser, loopTok cifToken, see
 		if isSymOpLoop && rows > lim.MaxSymmetryOperations {
 			return cifLoop{}, limitErr("MaxSymmetryOperations", int64(lim.MaxSymmetryOperations), int64(rows))
 		}
+		if isGeomBondLoop && rows > lim.MaxBonds {
+			return cifLoop{}, limitErr("MaxBonds (geom-bond rows)", int64(lim.MaxBonds), int64(rows))
+		}
 		if retain {
 			if len(values) > maxRetainedLoopValues-ncols {
 				return cifLoop{}, limitErr("CIF loop values (bounded parser capacity)", maxRetainedLoopValues, int64(len(values)+ncols))
@@ -242,6 +303,10 @@ func parseCIFLoop(ctx context.Context, p *cifStreamParser, loopTok cifToken, see
 
 func isAtomSiteTag(tag string) bool {
 	return strings.HasPrefix(tag, "_atom_site_")
+}
+
+func isGeomBondTag(tag string) bool {
+	return strings.HasPrefix(tag, "_geom_bond_")
 }
 
 func mapCIFStreamErr(err error, lex *cifLexer, lim Limits) error {
