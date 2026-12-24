@@ -522,36 +522,62 @@ CPK atom colors (internal/scene/elements.go)
   color values of the CPK convention are used.
 
 Space-group and symmetry data
-- In this release revision, GoMolView contains NO built-in International Tables
-  for Crystallography space-group operation database, NO spglib tables, and NO
-  cctbx data files.
-- Crystal symmetry operations are read from the user's CIF file via
-  `_space_group_symop_operation_xyz` (or legacy `_symmetry_equiv_pos_as_xyz`).
-  When no symmetry operation loop is present, GoMolView assumes the P1 identity
-  operation `x,y,z`. Hermann-Mauguin symbols appear only as labels or test
-  fixture strings (for example 'P 1' and 'P 1 21/c 1') and are never used to
-  look up a hidden table.
-- Maintainer note: if symmetry tables from International Tables, spglib, or
-  another dataset are added before a future release, this section must be
-  revisited and their license terms included here.
+- chem/spacegroup_data.go contains 230 standard conventional settings generated
+  offline from spglib v2.6.0 src/spg_database.c, including 4,425 operations.
+  Standard setting selection uses the "Sub No. = 1" entries in Seto's
+  space-group table (https://yseto.net/en/sg/sg1). Source project:
+  https://github.com/spglib/spglib/tree/v2.6.0
+- Explicit operations in a user's CIF remain preferred over this fallback.
+  Nonstandard settings are rejected or diagnosed according to chem documentation.
+- spglib is distributed under the BSD-3-Clause license:
+
+  Copyright (c) 2024, Spglib team
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are met:
+
+  * Redistributions of source code must retain the above copyright notice,
+    this list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+  * Neither the name of the organization nor the names of its contributors may
+    be used to endorse or promote products derived from this software without
+    specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+  ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+  LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+  CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+  CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+  ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+  POSSIBILITY OF SUCH DAMAGE.
 
 Example and test structures
-The repository ships only small, hand-authored test fixtures, not entries
-exported from the Crystallography Open Database (COD), the Protein Data Bank
-(PDB), ICSD, or other third-party structure repositories:
-- testdata/corpus/p1-simple-cubic.cif, triclinic-p1.cif: synthetic Si unit cells
-  with round-number lattice parameters chosen for parser/bond tests.
-- testdata/corpus/p21c-explicit-ops.cif, chem/testdata/geom-bond-p21c.cif,
-  chem/testdata/special-position-p21c.cif: synthetic P21/c carbon test cells
-  with explicit CIF symmetry operation strings written for GoMolView tests.
-- testdata/corpus/water.xyz: a 3-atom water molecule with standard textbook
-  Cartesian coordinates (O-H ~0.95 Angstrom; coordinates 0.757, 0.586).
-- chem/testdata/water-cell.extxyz: synthetic 3-atom water supercell-style
-  ExtXYZ fixture with hand-picked lattice/force/charge values.
-- chem/testdata/cartesian-uncertainty.cif: synthetic CIF uncertainty test.
-- chem/testdata/fuzz/FuzzParseCIF/*: Go fuzz seed strings authored by tests.
-These fixtures are part of GoMolView's source tree and carry no separate
-third-party structure-data license.
+- testdata/corpus/water.xyz is a hand-authored 3-atom water fixture with
+  standard textbook Cartesian coordinates. chem/testdata contains additional
+  small synthetic fixtures used for parser and geometry tests. No separate
+  third-party structure-data license applies to these synthetic fixtures.
+- The eight real benchmark structures in testdata/corpus are derived from
+  public COD, wwPDB, and Materials Cloud records. Exact source URLs, authors,
+  frame selection, conversion steps, and source/output SHA-256 values are
+  recorded in testdata/corpus/SOURCES.md:
+  * MOF-5 (COD 1516287) and UTSA-74 (COD 4130301): CC0 1.0.
+  * Lysozyme (PDB 1LYZ) and ubiquitin (PDB 1UBQ): wwPDB CC0 1.0.
+  * Cobalamin (COD 2313075) and Ni porphyrin (COD 1502956): CC0 1.0.
+  * rVV10 water trajectory frame (Materials Cloud vactg-v2r97): CC BY 4.0,
+    Chen/Ambrosio/Miceli/Pasquarello,
+    doi:10.24435/materialscloud:2018.0023/v1.
+  * TiO2-water interface frame (Materials Cloud j4v22-z2c33): CC BY 4.0,
+    Guo/Ambrosio/Chen/Gono/Pasquarello,
+    doi:10.24435/materialscloud:2019.0029/v1.
+- CC BY 4.0 license: https://creativecommons.org/licenses/by/4.0/
+  CC0 1.0 public-domain dedication: https://creativecommons.org/publicdomain/zero/1.0/
+  wwPDB data terms: https://www.wwpdb.org/about/usage-policies
 
 
 ================================================================================
