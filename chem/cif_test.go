@@ -44,14 +44,14 @@ func TestParseCIFCorpus(t *testing.T) {
 		wantSrc  []chem.SourceSiteID
 	}{
 		{
-			path:     "../testdata/corpus/p1-simple-cubic.cif",
+			path:     "testdata/p1-simple-cubic.cif",
 			wantN:    1,
 			wantFr:   []chem.Fractional{{0, 0, 0}},
 			wantElem: []chem.Element{chem.ElementSi},
 			wantSrc:  []chem.SourceSiteID{0},
 		},
 		{
-			path:  "../testdata/corpus/p21c-explicit-ops.cif",
+			path:  "testdata/p21c-explicit-ops.cif",
 			wantN: 4,
 			wantFr: []chem.Fractional{
 				{0.2, 0.3, 0.4}, {0.8, 0.8, 0.1}, {0.8, 0.7, 0.6}, {0.2, 0.2, 0.9},
@@ -60,7 +60,7 @@ func TestParseCIFCorpus(t *testing.T) {
 			wantSrc:  []chem.SourceSiteID{0, 0, 0, 0},
 		},
 		{
-			path:     "../testdata/corpus/triclinic-p1.cif",
+			path:     "testdata/triclinic-p1.cif",
 			wantN:    2,
 			wantFr:   []chem.Fractional{{0, 0, 0}, {0.48, 0.48, 0}},
 			wantElem: []chem.Element{chem.ElementSi, chem.ElementSi},

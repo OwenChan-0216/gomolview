@@ -38,10 +38,10 @@ func TestRunWaterPNG(t *testing.T) {
 	}
 }
 
-func TestRunP1SupercellPNG(t *testing.T) {
+func TestRunMOFSupercellPNG(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "crystal.png")
 	err := run([]string{
-		"-input", filepath.Join("..", "..", "testdata", "corpus", "p1-simple-cubic.cif"),
+		"-input", filepath.Join("..", "..", "testdata", "corpus", "mof-mof5-1516287.cif"),
 		"-out", output,
 		"-width", "128",
 		"-height", "128",

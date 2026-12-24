@@ -189,7 +189,7 @@ func TestInferBondsExplicitPreservedAndDeduplicated(t *testing.T) {
 
 func TestInferBondsTriclinicBeatsNaiveRound(t *testing.T) {
 	t.Parallel()
-	f, err := os.Open("../testdata/corpus/triclinic-p1.cif")
+	f, err := os.Open("testdata/triclinic-p1.cif")
 	if err != nil {
 		t.Fatal(err)
 	}

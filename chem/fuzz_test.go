@@ -100,9 +100,9 @@ func FuzzParseExtXYZ(f *testing.F) {
 
 func FuzzParseCIF(f *testing.F) {
 	for _, path := range []string{
-		"../testdata/corpus/p1-simple-cubic.cif",
-		"../testdata/corpus/p21c-explicit-ops.cif",
-		"../testdata/corpus/triclinic-p1.cif",
+		"testdata/p1-simple-cubic.cif",
+		"testdata/p21c-explicit-ops.cif",
+		"testdata/triclinic-p1.cif",
 		"testdata/special-position-p21c.cif",
 		"testdata/cartesian-uncertainty.cif",
 	} {
