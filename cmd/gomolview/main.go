@@ -36,6 +36,8 @@ type cliOptions struct {
 	cells          int
 	scale          float64
 	window         bool
+	headless       bool
+	controls       bool
 	summary        bool
 	representation viewer.Representation
 	selectOccs     []chem.AtomOccurrence
@@ -137,7 +139,7 @@ func runWithWriter(args []string, stdout io.Writer) error {
 	}
 
 	if opts.window {
-		return runWindow(session, filepath.Base(opts.input), opts.width, opts.height, float32(opts.scale))
+		return runWindow(session, filepath.Base(opts.input), opts.width, opts.height, float32(opts.scale), opts.controls)
 	}
 	if opts.output == "" {
 		return nil
@@ -170,6 +172,8 @@ func parseFlags(args []string) (cliOptions, error) {
 	cells := flags.Int("cells", 1, "uniform supercell multiplier")
 	scale := flags.Float64("scale", 1, "internal render scale in (0,1]")
 	window := flags.Bool("window", false, "open the native MyGo viewer window")
+	headless := flags.Bool("headless", false, "run without a native window (default when -window is not set; incompatible with -window)")
+	controls := flags.Bool("controls", true, "show the controls sidebar in the native window")
 	summary := flags.Bool("summary", false, "print the structure summary")
 	repName := flags.String("representation", "ball-and-stick", "representation: ball-and-stick, wireframe, or cpk")
 	selectIDs := flags.String("select", "", "comma-separated base-cell atom IDs to select")
@@ -204,6 +208,9 @@ func parseFlags(args []string) (cliOptions, error) {
 	if *input == "" {
 		return opts, fmt.Errorf("input is required")
 	}
+	if *window && *headless {
+		return opts, fmt.Errorf("-headless and -window cannot be combined")
+	}
 	if opts.selectSet {
 		occurrences, err := parseSelection(*selectIDs)
 		if err != nil {
@@ -229,6 +236,8 @@ func parseFlags(args []string) (cliOptions, error) {
 	opts.cells = *cells
 	opts.scale = *scale
 	opts.window = *window
+	opts.headless = *headless
+	opts.controls = *controls
 	opts.summary = *summary
 	opts.representation = rep
 	opts.jsonOutput = *jsonOutput
