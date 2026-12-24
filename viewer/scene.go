@@ -2,6 +2,7 @@ package viewer
 
 import (
 	"math"
+	"slices"
 
 	"github.com/OwenChan-0216/gomolview/chem"
 	"github.com/OwenChan-0216/gomolview/internal/scene"
@@ -16,11 +17,31 @@ type SceneParams struct {
 }
 
 // SetSceneParams replaces geometry parameters and compiles a new scene.
-// On error, the previous parameters, scene, and revision remain unchanged.
+// Unchanged parameters are a no-op. On error, the previous parameters, scene,
+// and revision remain unchanged.
 func (s *Session) SetSceneParams(params SceneParams) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.applySceneParamsLocked(params)
+}
+
+// SetSceneParamsIfRevision replaces geometry parameters only when the current
+// revision equals expected. A stale revision returns an error matching
+// ErrStaleRevision. On compile error, all state remains unchanged.
+func (s *Session) SetSceneParamsIfRevision(expected uint64, params SceneParams) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.revision != expected {
+		return &StaleRevisionError{Expected: expected, Current: s.revision}
+	}
+	return s.applySceneParamsLocked(params)
+}
+
+func (s *Session) applySceneParamsLocked(params SceneParams) error {
 	params.HiddenAtoms = append([]chem.AtomOccurrence(nil), params.HiddenAtoms...)
+	if sceneParamsEqual(s.sceneParams, params) && s.scene != nil && s.sceneErr == nil {
+		return nil
+	}
 	compiled, err := compileScene(s.structure, s.style, s.selection, params, s.revision+1)
 	if err != nil {
 		return err
@@ -30,6 +51,12 @@ func (s *Session) SetSceneParams(params SceneParams) error {
 	s.sceneErr = nil
 	s.revision++
 	return nil
+}
+
+func sceneParamsEqual(a, b SceneParams) bool {
+	return a.Supercell == b.Supercell &&
+		a.MaxCellInstances == b.MaxCellInstances &&
+		slices.Equal(a.HiddenAtoms, b.HiddenAtoms)
 }
 
 func (s *Session) recompileLocked() error {

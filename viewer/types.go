@@ -68,8 +68,8 @@ func (s Selection) clone() Selection {
 
 // Snapshot is a consistent view of a Session at one Revision. Treat it as
 // read-only while sharing it with a renderer or another goroutine. ModelEpoch
-// changes only when a different structure is loaded. Camera changes do not
-// rebuild chemical topology or periodic geometry.
+// identifies the current structure generation and advances on SetStructure.
+// Camera changes do not rebuild chemical topology or periodic geometry.
 type Snapshot struct {
 	Revision   uint64
 	ModelEpoch chem.ModelEpoch
