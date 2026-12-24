@@ -146,6 +146,64 @@ func BenchmarkRender(b *testing.B) {
 	}
 }
 
+func BenchmarkRenderSelection(b *testing.B) {
+	s, cam := makeBenchmarkScene()
+	const w, h = 1920, 1080
+	for _, tc := range []struct {
+		name   string
+		stride int
+	}{
+		{"unselected", 0},
+		{"partial", 7},
+		{"all_selected", 1},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			sc := *s
+			sc.Spheres = append([]scene.Sphere(nil), s.Spheres...)
+			sc.Cylinders = append([]scene.Cylinder(nil), s.Cylinders...)
+			sc.Lines = append([]scene.LineSegment(nil), s.Lines...)
+			selectedCount := 0
+			if tc.stride > 0 {
+				for i := range sc.Spheres {
+					if i%tc.stride == 0 {
+						sc.Spheres[i].Flags |= scene.FlagSelected
+						selectedCount++
+					}
+				}
+				for i := range sc.Cylinders {
+					if i%tc.stride == 0 {
+						sc.Cylinders[i].Flags |= scene.FlagSelected
+						selectedCount++
+					}
+				}
+				for i := range sc.Lines {
+					if i%tc.stride == 0 {
+						sc.Lines[i].Flags |= scene.FlagSelected
+						selectedCount++
+					}
+				}
+			}
+			dst := image.NewRGBA(image.Rect(0, 0, w, h))
+			r := NewRenderer()
+			opts := Options{Scale: 1, Background: [4]float32{0.03, 0.04, 0.06, 1}, Workers: 1}
+			ctx := context.Background()
+			if err := r.Render(ctx, dst, &sc, cam, opts); err != nil {
+				b.Fatalf("warm-up Render: %v", err)
+			}
+			b.SetBytes(int64(w * h * 4))
+			b.ReportAllocs()
+			b.ResetTimer()
+			b.ReportMetric(float64(selectedCount), "selected-primitives")
+			reportPixelCounts(b, w, h, opts.Scale)
+			for i := 0; i < b.N; i++ {
+				if err := r.Render(ctx, dst, &sc, cam, opts); err != nil {
+					b.Fatalf("Render: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkInteractivePixelBudget(b *testing.B) {
 	s, cam := makeBenchmarkScene()
 	ctx := context.Background()

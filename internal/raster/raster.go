@@ -472,6 +472,12 @@ func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBas
 		if ymin > ymax {
 			continue
 		}
+		if sp.Flags&scene.FlagSelected != 0 {
+			if err := r.renderSelectedSphereRows(ctx, sp, basis, iw, outerXMin, outerXMax, ymin, ymax, lx, ly, lz); err != nil {
+				return err
+			}
+			continue
+		}
 		r2 := radius * radius
 		invR := 1 / radius
 		baseCol := makeBaseShadeColor(sp.Color)
@@ -570,6 +576,12 @@ func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBas
 			continue
 		}
 
+		if cy.Flags&scene.FlagSelected != 0 {
+			if err := r.renderSelectedCylinderRows(ctx, cy, g, basis, iw, outerXMin, outerXMax, ymin, ymax, lx, ly, lz); err != nil {
+				return err
+			}
+			continue
+		}
 		colA := makeBaseShadeColor(cy.ColorA)
 		colB := makeBaseShadeColor(cy.ColorB)
 		axisDotL := g.ux*lx + g.uy*ly + g.uz*lz
@@ -670,6 +682,12 @@ func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBas
 		ymin = max(ymin, y0)
 		ymax = min(ymax, y1-1)
 		if ymin > ymax {
+			continue
+		}
+		if ln.Flags&scene.FlagSelected != 0 {
+			if err := r.renderSelectedLineRows(ctx, ln, iw, physW, xmin, xmax, ymin, ymax, ax, ay, ad, bx, by, bd); err != nil {
+				return err
+			}
 			continue
 		}
 		dx, dy := bx-ax, by-ay
