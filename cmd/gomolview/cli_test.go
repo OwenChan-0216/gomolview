@@ -395,3 +395,18 @@ func writeGzipFile(t *testing.T, path string, data []byte) {
 		t.Fatal(err)
 	}
 }
+
+func TestRunExtXYZSummary(t *testing.T) {
+	input := filepath.Join("..", "..", "chem", "testdata", "water-cell.extxyz")
+	var stdout bytes.Buffer
+	if err := runWithWriter([]string{"-input", input, "-summary", "-json"}, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	var summary viewer.Summary
+	if err := json.Unmarshal(stdout.Bytes(), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if !summary.Periodic || summary.Atoms == 0 {
+		t.Fatalf("unexpected ExtXYZ summary: %+v", summary)
+	}
+}

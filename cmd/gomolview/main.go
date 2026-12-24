@@ -162,7 +162,7 @@ func parseFlags(args []string) (cliOptions, error) {
 	var opts cliOptions
 	flags := flag.NewFlagSet("gomolview", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	input := flags.String("input", "", "input XYZ or CIF structure (optionally .gz)")
+	input := flags.String("input", "", "input XYZ, ExtXYZ, or CIF structure (optionally .gz)")
 	output := flags.String("out", "", "output PNG path")
 	width := flags.Int("width", 1280, "output width in physical pixels")
 	height := flags.Int("height", 720, "output height in physical pixels")
@@ -426,6 +426,8 @@ func loadStructure(ctx context.Context, path string) (*chem.Structure, error) {
 	switch ext {
 	case ".xyz":
 		structure, err = chem.ParseXYZ(ctx, reader, limits)
+	case ".extxyz":
+		structure, err = chem.ParseExtXYZ(ctx, reader, limits)
 	case ".cif":
 		structure, err = chem.ParseCIF(ctx, reader, limits)
 	default:
