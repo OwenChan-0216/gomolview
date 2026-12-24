@@ -89,3 +89,21 @@ func TestNewSessionRejectsNilStructure(t *testing.T) {
 		t.Fatalf("got %v, want ErrNilStructure", err)
 	}
 }
+
+func TestFitCameraUsesCurrentRepresentation(t *testing.T) {
+	session := newWaterSession(t)
+	before := session.Snapshot()
+	session.SetStyle(Style{Representation: RepresentationSpaceFilling})
+	styled := session.Snapshot()
+	session.FitCamera()
+	after := session.Snapshot()
+	if after.Camera.OrthoHeight <= before.Camera.OrthoHeight {
+		t.Fatalf("CPK camera height = %v, want greater than ball-and-stick height %v", after.Camera.OrthoHeight, before.Camera.OrthoHeight)
+	}
+	if styled.scene != after.scene {
+		t.Fatal("FitCamera rebuilt the scene")
+	}
+	if after.Revision <= before.Revision {
+		t.Fatal("FitCamera did not advance the revision")
+	}
+}

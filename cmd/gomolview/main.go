@@ -113,6 +113,7 @@ func runWithWriter(args []string, stdout io.Writer) error {
 			return mutationError("set selection", err)
 		}
 	}
+	session.FitCamera()
 
 	emitSummary := opts.summary || (opts.jsonOutput && !opts.measureSet)
 	summary := session.Summary()

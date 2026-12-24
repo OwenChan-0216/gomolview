@@ -82,6 +82,20 @@ func compileScene(structure *chem.Structure, style Style, selection Selection, p
 	})
 }
 
+// FitCamera fits the orthographic camera to the currently compiled scene
+// without rebuilding geometry. It is useful after changing representation or
+// supercell parameters when the caller wants to restore a full-structure view.
+func (s *Session) FitCamera() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	camera := fitSceneCamera(s.scene)
+	if s.camera == camera {
+		return
+	}
+	s.camera = camera
+	s.revision++
+}
+
 func fitSceneCamera(sc *scene.Scene) Camera {
 	minV := [3]float32{float32(math.Inf(1)), float32(math.Inf(1)), float32(math.Inf(1))}
 	maxV := [3]float32{float32(math.Inf(-1)), float32(math.Inf(-1)), float32(math.Inf(-1))}
