@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -42,7 +43,7 @@ jobs:
         with:
           go-version: '1.27.3'
           cache: true
-      - name: Build and archive executable
+      - name: Build, audit, and archive executable
         shell: bash
         env:
           GOOS: ${{ matrix.goos }}
@@ -51,21 +52,44 @@ jobs:
         run: |
           set -euo pipefail
           name="gomolview-${GOOS}-${GOARCH}"
-          mkdir -p dist artifacts
+          mkdir -p dist artifacts stage
+          executable="${name}"
           if [[ "$GOOS" == "windows" ]]; then
-            executable="${name}.exe"
+            executable="${executable}.exe"
             archive="${name}.zip"
           else
-            executable="$name"
             archive="${name}.tar.gz"
           fi
           go build -tags=mygo_nowebview -trimpath -ldflags="-s -w" -o "dist/${executable}" ./cmd/gomolview
-          if [[ "$GOOS" == "windows" ]]; then
-            python3 -c 'import pathlib, zipfile; p=pathlib.Path("dist")/"'"${executable}"'"; z=zipfile.ZipFile(pathlib.Path("artifacts")/"'"${archive}"'", "w", zipfile.ZIP_DEFLATED); z.write(p, p.name); z.close()'
-          else
-            tar -C dist -czf "artifacts/${archive}" "$executable"
+
+          cp "dist/${executable}" "stage/${executable}"
+          cp THIRD_PARTY_NOTICES stage/THIRD_PARTY_NOTICES
+          members=("$executable" THIRD_PARTY_NOTICES)
+          if [[ "$GOOS" == "linux" ]]; then
+            cp packaging/linux/README.txt stage/README.linux.txt
+            members+=(README.linux.txt)
           fi
-      - name: Upload package
+
+          if [[ "$GOOS" == "windows" ]]; then
+            python3 - "$archive" "${members[@]}" <<'PY'
+          import sys, zipfile
+          archive, files = sys.argv[1], sys.argv[2:]
+          with zipfile.ZipFile("artifacts/" + archive, "w", zipfile.ZIP_DEFLATED) as zf:
+              for member in files:
+                  zf.write("stage/" + member, member)
+          PY
+          else
+            tar -C stage -czf "artifacts/${archive}" "${members[@]}"
+          fi
+
+          python3 packaging/audit_binary.py \
+            --binary "dist/${executable}" \
+            --goos "$GOOS" \
+            --goarch "$GOARCH" \
+            --archive "artifacts/${archive}" \
+            --executable "$executable" \
+            --buildinfo-out "artifacts/${name}-buildinfo.txt"
+      - name: Upload package and build info
         uses: actions/upload-artifact@v4
         with:
           name: gomolview-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -75,6 +99,7 @@ jobs:
 
   release:
     name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -84,6 +109,7 @@ jobs:
       - name: Download packages
         uses: actions/download-artifact@v4
         with:
+          pattern: 'gomolview-*'
           path: release
           merge-multiple: true
       - name: Generate checksums
@@ -91,20 +117,32 @@ jobs:
         run: |
           set -euo pipefail
           cd release
-          sha256sum gomolview-* > SHA256SUMS
+          shopt -s nullglob
+          archives=(*.tar.gz *.zip)
+          if [[ "${#archives[@]}" -ne 6 ]]; then
+            echo "expected 6 release archives, found ${#archives[@]}" >&2
+            exit 1
+          fi
+          sha256sum -- "${archives[@]}" > SHA256SUMS
       - name: Create or update release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
+          files=(release/*.tar.gz release/*.zip release/SHA256SUMS)
+          if [[ "${#files[@]}" -ne 7 ]]; then
+            echo "expected 6 archives plus SHA256SUMS, found ${#files[@]}" >&2
+            exit 1
+          fi
           tag="$GITHUB_REF_NAME"
-          prerelease=""
+          prerelease_args=()
           if [[ "$tag" == *-* ]]; then
-            prerelease="--prerelease"
+            prerelease_args+=(--prerelease)
           fi
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$tag" release/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$tag" release/* --repo "$GITHUB_REPOSITORY" --generate-notes $prerelease
+            gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --generate-notes "${prerelease_args[@]}"
           fi
