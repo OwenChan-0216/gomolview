@@ -150,10 +150,10 @@ func TestCompileRepresentations(t *testing.T) {
 				}
 			}
 			if tc.rep == scene.RepresentationBallAndStick {
-				wantCov := []float32{0.76, 0.66, 0.31}
+				wantBall := []float32{1.70 * 0.30, 1.52 * 0.30, 1.20 * 0.30}
 				for i, sp := range s.Spheres {
-					if math.Abs(float64(sp.Radius-wantCov[i])) > 1e-5 {
-						t.Errorf("covalent radius[%d] = %v, want %v", i, sp.Radius, wantCov[i])
+					if math.Abs(float64(sp.Radius-wantBall[i])) > 1e-5 {
+						t.Errorf("ball-and-stick radius[%d] = %v, want %v", i, sp.Radius, wantBall[i])
 					}
 				}
 				cy := s.Cylinders[0]
@@ -681,11 +681,65 @@ func TestCompileScaleAndRadiusOverridesAndUnknownElements(t *testing.T) {
 			t.Errorf("sphere %d invalid color/radius: %+v", i, sp)
 		}
 	}
-	// C covalent 0.76 * scale 2 = 1.52; unknown fallback also positive.
-	if math.Abs(float64(s.Spheres[2].Radius-1.52)) > 1e-5 {
-		t.Errorf("scaled carbon radius = %v, want 1.52", s.Spheres[2].Radius)
+	// C vdw 1.70 * 0.30 * scale 2 = 1.02; unknown fallback uses vdw 1.70 too.
+	for i := range s.Spheres {
+		if math.Abs(float64(s.Spheres[i].Radius-1.02)) > 1e-5 {
+			t.Errorf("scaled sphere radius[%d] = %v, want 1.02", i, s.Spheres[i].Radius)
+		}
 	}
 	if len(s.Cylinders) != 1 || math.Abs(float64(s.Cylinders[0].Radius-0.4)) > 1e-6 {
 		t.Fatalf("BondRadius override not applied")
+	}
+}
+
+func TestBallAndStickRadiusProfile(t *testing.T) {
+	st := &chem.Structure{
+		Atoms: []chem.Atom{
+			{ID: 1, Element: 1, Position: chem.Vec3{0, 0, 0}},
+			{ID: 2, Element: 6, Position: chem.Vec3{1.1, 0, 0}},
+			{ID: 3, Element: 8, Position: chem.Vec3{2.2, 0, 0}},
+			{ID: 4, Element: 7, Position: chem.Vec3{3.3, 0, 0}},
+			{ID: 5, Element: chem.ElementUnknown, Position: chem.Vec3{4.4, 0, 0}},
+		},
+		Bonds: []chem.PeriodicBond{{ID: 1, From: 1, To: 2}, {ID: 2, From: 2, To: 3}},
+	}
+	bs, err := scene.Compile(st, scene.Params{Representation: scene.RepresentationBallAndStick})
+	if err != nil {
+		t.Fatalf("Compile ball-and-stick: %v", err)
+	}
+	wantBall := []float32{0.36, 0.51, 0.456, 0.465, 0.51}
+	for i, sp := range bs.Spheres {
+		if math.Abs(float64(sp.Radius-wantBall[i])) > 1e-5 {
+			t.Errorf("ball radius[%d] = %v, want %v", i, sp.Radius, wantBall[i])
+		}
+	}
+	for _, cy := range bs.Cylinders {
+		if math.Abs(float64(cy.Radius-scene.DefaultBondRadius)) > 1e-6 || scene.DefaultBondRadius != 0.12 {
+			t.Errorf("default bond radius = %v, want 0.12", cy.Radius)
+		}
+		if math.Abs(float64(bs.Spheres[0].Radius-3*cy.Radius)) > 1e-5 {
+			t.Errorf("H radius %v is not 3x default bond radius %v", bs.Spheres[0].Radius, cy.Radius)
+		}
+	}
+
+	cpk, err := scene.Compile(st, scene.Params{Representation: scene.RepresentationCPK, AtomRadiusScale: 1.5})
+	if err != nil {
+		t.Fatalf("Compile CPK: %v", err)
+	}
+	wantCPK := []float32{1.20 * 1.5, 1.70 * 1.5, 1.52 * 1.5, 1.55 * 1.5, 1.70 * 1.5}
+	for i, sp := range cpk.Spheres {
+		if math.Abs(float64(sp.Radius-wantCPK[i])) > 1e-5 {
+			t.Errorf("CPK radius[%d] = %v, want %v", i, sp.Radius, wantCPK[i])
+		}
+	}
+
+	scaledBS, err := scene.Compile(st, scene.Params{AtomRadiusScale: 0.5})
+	if err != nil {
+		t.Fatalf("Compile scaled ball-and-stick: %v", err)
+	}
+	for i, sp := range scaledBS.Spheres {
+		if math.Abs(float64(sp.Radius-wantBall[i]*0.5)) > 1e-5 {
+			t.Errorf("half-scaled ball radius[%d] = %v, want %v", i, sp.Radius, wantBall[i]*0.5)
+		}
 	}
 }

@@ -12,8 +12,8 @@ import (
 type Representation uint8
 
 const (
-	// RepresentationBallAndStick draws atoms as covalent-radius spheres and
-	// bonds as two-color cylinders with atom-radius ColorA/ColorB halves.
+	// RepresentationBallAndStick draws atoms as 30%-van-der-Waals-radius
+	// spheres and bonds as two-color cylinders with ColorA/ColorB halves.
 	RepresentationBallAndStick Representation = iota
 	// RepresentationWireframe draws bonds as LineSegments colored by the From
 	// endpoint element and omits atom spheres. Bond PickTargets are attached
@@ -32,9 +32,20 @@ const (
 	// DefaultAtomRadiusScale is the default dimensionless atom radius factor.
 	DefaultAtomRadiusScale float32 = 1
 	// DefaultBondRadius is the default bond cylinder radius in Angstroms.
-	DefaultBondRadius float32 = 0.15
+	// At 0.12 Angstroms a default hydrogen sphere (0.36 Angstroms) has three
+	// times the stick radius.
+	DefaultBondRadius float32 = 0.12
 	// DefaultMaxCellInstances is the default cap on expanded atom occurrences.
 	DefaultMaxCellInstances = 10000
+
+	// ballAndStickVDWScale scales van der Waals radii for ball-and-stick
+	// spheres. It sits between PyMOL preset.ball_and_stick's 0.25
+	// (https://github.com/schrodinger/pymol-open-source/blob/master/modules/pymol/preset.py)
+	// and VESTA's non-space-filling 0.40 sphere factor
+	// (https://jp-minerals.org/vesta/en/doc/VESTAch5.html), keeping H/O at the
+	// van der Waals ratio rather than the much smaller covalent H/O ratio.
+	// This is a project display choice, not a chemical or standardized value.
+	ballAndStickVDWScale float32 = 0.30
 
 	wireframeLineWidthPx float32 = 2
 	cellLineWidthPx      float32 = 1
@@ -77,10 +88,12 @@ type Params struct {
 	// Representation selects ball-and-stick, wireframe, or CPK space-filling
 	// output. The zero value is RepresentationBallAndStick.
 	Representation Representation
-	// AtomRadiusScale multiplies table covalent radii in ball-and-stick and
-	// van der Waals radii in space-filling mode. Zero selects
-	// DefaultAtomRadiusScale. It must be finite and non-negative, and the
-	// resulting sphere radius must be positive and finite.
+	// AtomRadiusScale multiplies the mode's default sphere radius: 30% of the
+	// table van der Waals radius in ball-and-stick mode and the full van der
+	// Waals radius in space-filling mode. Zero selects DefaultAtomRadiusScale
+	// (1, the unscaled default sphere size for the mode). It must be finite
+	// and non-negative, and the resulting sphere radius must be positive and
+	// finite.
 	AtomRadiusScale float32
 	// BondRadius is the cylinder radius in Angstroms for ball-and-stick mode.
 	// Zero selects DefaultBondRadius. It must be finite and non-negative. It
@@ -189,7 +202,7 @@ func Compile(structure *chem.Structure, params Params) (*Scene, error) {
 			if err != nil {
 				return nil, err
 			}
-			radius := e.covalent * p.AtomRadiusScale
+			radius := e.vdw * ballAndStickVDWScale * p.AtomRadiusScale
 			if p.Representation == RepresentationSpaceFilling {
 				radius = e.vdw * p.AtomRadiusScale
 			}
@@ -360,13 +373,12 @@ func effectiveSupercell(p normalizedParams, s *chem.Structure, hasCell bool) ([3
 }
 
 type occurrenceEntry struct {
-	occ      chem.AtomOccurrence
-	cart     chem.Vec3
-	center   Vec3
-	color    Color
-	covalent float32
-	vdw      float32
-	flags    uint32
+	occ    chem.AtomOccurrence
+	cart   chem.Vec3
+	center Vec3
+	color  Color
+	vdw    float32
+	flags  uint32
 }
 
 func buildOccurrences(s *chem.Structure, cell chem.Lattice, hasCell bool, n [3]int, numCells int, p normalizedParams) ([]occurrenceEntry, chem.Vec3) {
@@ -385,7 +397,7 @@ func buildOccurrences(s *chem.Structure, cell chem.Lattice, hasCell bool, n [3]i
 		off := offsetForLinear(ci, n)
 		for _, a := range s.Atoms {
 			cart := translateCart(a.Position, off, cell, hasCell)
-			color, cov, vdw := styleForElement(a.Element)
+			color, _, vdw := styleForElement(a.Element)
 			occ := chem.AtomOccurrence{BaseCellAtom: a.ID, CellOffset: off}
 			flags := uint32(0)
 			if _, ok := selected[occ]; ok {
@@ -407,12 +419,11 @@ func buildOccurrences(s *chem.Structure, cell chem.Lattice, hasCell bool, n [3]i
 				}
 			}
 			entries = append(entries, occurrenceEntry{
-				occ:      occ,
-				cart:     cart,
-				color:    color,
-				covalent: cov,
-				vdw:      vdw,
-				flags:    flags,
+				occ:   occ,
+				cart:  cart,
+				color: color,
+				vdw:   vdw,
+				flags: flags,
 			})
 		}
 	}
