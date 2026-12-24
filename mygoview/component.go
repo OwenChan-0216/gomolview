@@ -49,6 +49,16 @@ type Options struct {
 	// neither dragged nor canceled. x and y are local DIP coordinates in
 	// the component's box. Nil disables click callbacks.
 	OnClick func(x, y float32)
+	// Picker casts click rays for default atom and bond selection. When nil
+	// and Renderer implements Picker (as *viewer.Renderer does), Renderer is
+	// used. A picked atom replaces the selection; a picked bond selects both
+	// endpoints, in either case without moving the camera.
+	Picker Picker
+	// OnPick runs on the main thread after a click pick finishes and is not
+	// stale or canceled. found reports whether the ray hit an object; on a
+	// hit the default selection update has already been applied. Pick and
+	// selection errors skip OnPick. Nil disables the callback.
+	OnPick func(result viewer.PickResult, found bool)
 }
 
 // Component adapts a viewer.Session and a FrameRenderer to a native MyGo
@@ -56,10 +66,11 @@ type Options struct {
 // once; each mount has its own single render worker and bounded buffers.
 // Bitmap.Update and all MyGo element operations run on the main thread.
 type Component struct {
-	mu     sync.Mutex
-	opts   Options
-	mounts map[*presenter]struct{}
-	closed bool
+	mu      sync.Mutex
+	opts    Options
+	mounts  map[*presenter]struct{}
+	closed  bool
+	changes ui.Signal[uint64]
 }
 
 // New creates a Component from opts. The caller owns Session and Renderer.
@@ -69,6 +80,11 @@ func New(opts Options) (*Component, error) {
 	}
 	if opts.Renderer == nil {
 		return nil, ErrNilRenderer
+	}
+	if opts.Picker == nil {
+		if picker, ok := opts.Renderer.(Picker); ok {
+			opts.Picker = picker
+		}
 	}
 	if opts.RenderOptions.Scale <= 0 || opts.RenderOptions.Scale > 1 {
 		opts.RenderOptions.Scale = 1
@@ -123,9 +139,10 @@ func (c *Component) View() ui.Element {
 }
 
 // Invalidate schedules a new render on the main thread for every mounted
-// view, without changing the camera. Call it after mutating the session from
-// outside the component (such as SetStyle or SetSelection), because Session
-// does not push change notifications. It is safe to call from any goroutine.
+// view, without changing the camera, and notifies Controls views observing
+// this component. Call it after mutating the session from outside the
+// component (such as SetStyle or SetSelection), because Session does not push
+// change notifications. It is safe to call from any goroutine.
 func (c *Component) Invalidate() {
 	c.mu.Lock()
 	if c.closed {
@@ -137,6 +154,12 @@ func (c *Component) Invalidate() {
 		mounts = append(mounts, p)
 	}
 	c.mu.Unlock()
+	if len(mounts) == 0 {
+		return
+	}
+	mounts[0].ctxUI.Post(func() {
+		c.changes.Update(func(v uint64) uint64 { return v + 1 })
+	})
 	for _, p := range mounts {
 		p.ctxUI.Post(p.requestFrame)
 	}
@@ -177,8 +200,10 @@ func (c *Component) newPresenter() *presenter {
 		ctxUI:      ctxUI,
 		session:    c.opts.Session,
 		renderer:   c.opts.Renderer,
+		picker:     c.opts.Picker,
 		renderOpts: c.opts.RenderOptions,
 		onClick:    c.opts.OnClick,
+		onPick:     c.opts.OnPick,
 		clickSlop:  c.opts.ClickSlop,
 		baseCtx:    baseCtx,
 		baseCancel: baseCancel,
@@ -220,8 +245,10 @@ type presenter struct {
 	el         ui.Element
 	session    *viewer.Session
 	renderer   FrameRenderer
+	picker     Picker
 	renderOpts viewer.RenderOptions
 	onClick    func(x, y float32)
+	onPick     func(result viewer.PickResult, found bool)
 	clickSlop  float32
 
 	baseCtx    context.Context
@@ -242,6 +269,10 @@ type presenter struct {
 	pending        *renderJob
 	activeCancel   context.CancelFunc
 	activeInteract bool
+	pickSeq        uint64
+	pickCancel     context.CancelFunc
+	pickErr        error
+	pickDone       chan struct{}
 
 	// Main-thread-only fields below are touched only on the main thread.
 	vp          viewport
@@ -339,6 +370,10 @@ func (p *presenter) stop() {
 	}
 	p.closed = true
 	p.pending = nil
+	if p.pickCancel != nil {
+		p.pickCancel()
+		p.pickCancel = nil
+	}
 	p.mu.Unlock()
 
 	p.baseCancel()
@@ -542,9 +577,11 @@ func (p *presenter) onPointer(ev ui.PointerEvent) {
 		if wasInteracting {
 			p.endInteraction()
 		}
-		if !wasDrag && p.onClick != nil &&
-			ev.X >= 0 && ev.X <= p.vp.w && ev.Y >= 0 && ev.Y <= p.vp.h {
-			p.onClick(ev.X, ev.Y)
+		if !wasDrag && ev.X >= 0 && ev.X <= p.vp.w && ev.Y >= 0 && ev.Y <= p.vp.h {
+			if p.onClick != nil {
+				p.onClick(ev.X, ev.Y)
+			}
+			p.startPick(ev.X, ev.Y)
 		}
 	case ui.PointerCancel:
 		wasInteracting := p.dragging || p.interacting
