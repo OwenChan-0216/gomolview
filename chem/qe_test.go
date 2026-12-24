@@ -550,7 +550,7 @@ HUBBARD (ortho-atomic)
 	})
 }
 
-type cancelAfterReader struct {
+type qeCancelAfterReader struct {
 	r      *strings.Reader
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -558,7 +558,7 @@ type cancelAfterReader struct {
 	after  int
 }
 
-func (c *cancelAfterReader) Read(p []byte) (int, error) {
+func (c *qeCancelAfterReader) Read(p []byte) (int, error) {
 	c.calls++
 	if c.calls >= c.after {
 		c.cancel()
@@ -607,7 +607,7 @@ func TestParseQELimitsCancellationAndErrors(t *testing.T) {
 	t.Run("mid-stream cancellation", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		cr := &cancelAfterReader{r: strings.NewReader(strings.Repeat("! padding comment line for reading\n", 500) + valid), ctx: ctx, cancel: cancel, after: 3}
+		cr := &qeCancelAfterReader{r: strings.NewReader(strings.Repeat("! padding comment line for reading\n", 500) + valid), ctx: ctx, cancel: cancel, after: 3}
 		_, err := chem.ParseQE(ctx, cr, chem.Limits{})
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("expected context.Canceled mid-stream, got %v", err)
