@@ -1,0 +1,35 @@
+data_mof_linker_fragment
+_audit_creation_method            'SHELXL-2018/3'
+_chemical_name_common             'model framework linker fragment'
+_space_group_name_H-M_alt         'P 2_1/c'
+_space_group_Patterson_name_H-M   'P 2/m'
+_cell_length_a                    14.213(4)
+_cell_length_b                    11.876(3)
+_cell_length_c                    9.542(2)
+_cell_angle_alpha                 90
+_cell_angle_beta                  104.31(2)
+_cell_angle_gamma                 90
+_cell_volume                      1560.2(7)
+_exptl_crystal_description        'block'
+
+loop_
+_geom_bond_atom_site_label_1
+_geom_bond_atom_site_label_2
+_geom_bond_site_symmetry_1
+_geom_bond_site_symmetry_2
+_geom_bond_distance
+C1 O1 1_555 2_555 1.36
+C1 C2 1_555 1_555 1.48
+
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_occupancy
+_atom_site_disorder_group
+C1 C 0.1234(5) 0.2345(5) 0.3456(5) 1.000 .
+O1 O 0.1987(4) 0.3123(4) 0.4102(4) 0.600 1
+C2 C 0.2111(5) 0.2543(5) 0.4876(5) 0.400 2
+Zn1 Zn 0 0 0 1.000 .

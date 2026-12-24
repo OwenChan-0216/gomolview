@@ -3,6 +3,7 @@ package chem
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 )
 
@@ -65,6 +66,16 @@ type bondKey struct {
 //     geometry. This does not assume orthogonal cells or naive df-round(df)
 //     minimum images, and finds short contacts that component-wise rounding
 //     misses in skewed cells. Shift components along non-periodic axes are 0.
+//   - Sites with known occupancy <= 0 (or NaN) are treated as ghost endpoints
+//     and skipped for inference only. Pairs whose non-empty DisorderGroup values
+//     differ, or whose non-empty AlternateLocation values differ, are mutually
+//     exclusive conformers and are never bonded together by distance. An empty
+//     disorder field means shared across conformers. Explicit file bonds in
+//     s.Bonds are always preserved as described above.
+//   - All atom Cartesian positions (and Fractional values when HasFractional is
+//     true) must be finite; otherwise InferBonds returns an error. Periodic
+//     fractional differences above 1e9 are rejected with an error instead of
+//     risking integer overflow in lattice translation bounds.
 //   - Inferred bonds carry Source=BondSourceInferred, Kind=BondKindUnspecified
 //     (distance alone does not establish bond type), Order=0, and OrderKnown=false
 //     (inferred bond orders are never asserted).
@@ -102,11 +113,29 @@ func InferBonds(ctx context.Context, s *Structure, limits Limits, opts BondInfer
 
 	n := len(s.Atoms)
 	idToIdx := make(map[BaseCellAtomID]int, n)
+	groups := make([]string, n)
+	alts := make([]string, n)
+	inferActive := make([]bool, n)
 	for i, a := range s.Atoms {
 		if _, exists := idToIdx[a.ID]; exists {
 			return nil, errors.New("chem: duplicate Atom.ID in structure")
 		}
 		idToIdx[a.ID] = i
+		for _, v := range a.Position {
+			if !isFinite(v) {
+				return nil, errors.New("chem: atom has non-finite Cartesian position")
+			}
+		}
+		if a.HasFractional {
+			for _, v := range a.Fractional {
+				if !isFinite(v) {
+					return nil, errors.New("chem: atom has non-finite fractional coordinate")
+				}
+			}
+		}
+		groups[i] = a.DisorderGroup
+		alts[i] = a.AlternateLocation
+		inferActive[i] = !a.OccupancyKnown || a.Occupancy > 0
 	}
 
 	out := make([]PeriodicBond, 0, len(s.Bonds))
@@ -207,9 +236,21 @@ func InferBonds(ctx context.Context, s *Structure, limits Limits, opts BondInfer
 				return nil, err
 			}
 		}
+		if !inferActive[ia] {
+			continue
+		}
 		var lo, hi [3]int64
 
 		for ib := ia; ib < n; ib++ {
+			if !inferActive[ib] {
+				continue
+			}
+			if groups[ia] != "" && groups[ib] != "" && groups[ia] != groups[ib] {
+				continue
+			}
+			if alts[ia] != "" && alts[ib] != "" && alts[ia] != alts[ib] {
+				continue
+			}
 			if ia == ib && !hasPeriodic {
 				continue
 			}
@@ -246,6 +287,9 @@ func InferBonds(ctx context.Context, s *Structure, limits Limits, opts BondInfer
 			var df Fractional
 			for k := 0; k < 3; k++ {
 				df[k] = fracs[ib][k] - fracs[ia][k]
+				if math.Abs(df[k]) > 1e9 {
+					return nil, fmt.Errorf("chem: fractional displacement %.6g exceeds periodic neighbor-search bound 1e9", df[k])
+				}
 			}
 			boxCount := int64(1)
 			empty := false

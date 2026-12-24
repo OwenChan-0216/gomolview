@@ -116,13 +116,15 @@ type PeriodicBond struct {
 }
 
 // Structure is the source of truth for one loaded model. A nil Lattice means
-// that the structure has no crystallographic cell. Treat Structure and its
+// that the structure has no crystallographic cell. Diagnostics records non-fatal
+// assumptions and geometry findings from derivation. Treat Structure and its
 // slices as immutable after parsing or construction.
 type Structure struct {
-	Epoch ModelEpoch
-	Atoms []Atom
-	Bonds []PeriodicBond
-	Cell  *Lattice
+	Epoch       ModelEpoch
+	Atoms       []Atom
+	Bonds       []PeriodicBond
+	Cell        *Lattice
+	Diagnostics []Diagnostic
 }
 
 // Limits bounds work and allocation when parsing or deriving structures.

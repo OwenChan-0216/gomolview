@@ -11,23 +11,26 @@ import (
 	"strings"
 )
 
-// ParseCIF parses a bounded CIF 1.1 single-crystal structure from r using only
-// explicit symmetry operations supplied in the file. It honors ctx cancellation
-// and enforces limits before the corresponding allocation or expansion; zero
-// fields in limits select DefaultLimits and negative fields return an error.
-// Malformed syntax or values return a *ParseError with 1-based line and byte
-// column, and exceeded budgets return a *LimitError.
+// ParseCIF parses a bounded CIF 1.1 single-crystal structure from r. It honors
+// ctx cancellation and enforces limits before the corresponding allocation or
+// expansion; zero fields in limits select DefaultLimits and negative fields
+// return an error. Malformed syntax or values return a *ParseError with 1-based
+// line and byte column, and exceeded budgets return a *LimitError.
 //
 // Supported CIF 1.1 subset:
-//   - One or more data_ blocks. The unique block containing _atom_site_ tags or
-//     loops is selected; multiple candidate blocks, or multiple blocks with no
-//     atom_site block, are rejected with a *ParseError. Tags are unique within
-//     each block (duplicate tags in different blocks are allowed). global_ and
-//     save_ frames are rejected. Tags and loop_/data_ keywords are
-//     case-insensitive.
-//   - Unquoted values, single- or double-quoted strings (closing quote followed
-//     by whitespace or EOF, no multi-line quoted strings), and semicolon text
-//     fields delimited at column 1. Comments start with # between tokens.
+//   - One or more data_ blocks with non-empty block codes. The unique block
+//     containing _atom_site_ tags or loops is selected; multiple candidate
+//     blocks, or multiple blocks with no atom_site block, are rejected with a
+//     *ParseError. At most 4096 data_ blocks are accepted. All blocks are
+//     syntax-checked; retained loop storage is bounded across the whole file.
+//     Tags are unique within each block (duplicate
+//     tags in different blocks are allowed). global_ and save_ frames are
+//     rejected. Tags and loop_/data_ keywords are case-insensitive.
+//   - LF, CRLF, and CR line endings. Unquoted values, single- or double-quoted
+//     strings (closing quote followed by whitespace or EOF, no multi-line quoted
+//     strings), and semicolon text fields delimited at column 1. Comments start
+//     with # between tokens. Long physical lines are supported without a fixed
+//     line buffer, bounded by MaxBytes and MaxAtoms/loop-column budgets.
 //   - Loops with unique tags across a block. Values must form complete rows; an
 //     optional stop_ terminator is accepted only at a row boundary. At most
 //     4096 loop columns are accepted. Unrelated loops are syntax-checked and
@@ -43,18 +46,40 @@ import (
 //     tags for a single site). Coordinates must be _atom_site_fract_x/y/z or
 //     _atom_site_Cartn_x/y/z. Element is taken from _atom_site_type_symbol when
 //     present, else inferred from _atom_site_label; label comes from
-//     _atom_site_label, else type_symbol. Occupancy is optional.
-//   - Symmetry comes only from explicit _space_group_symop_operation_xyz (or
-//     legacy _symmetry_equiv_pos_as_xyz) strings, scalar or in a loop, such as
-//     'x,y,z' or '-x,y+1/2,-z+1/2'. Space-group names and H-M symbols are never
-//     looked up. If no explicit operation is given, identity is assumed and
-//     SymmetryOperation is 0; otherwise Atom.SymmetryOperation is the 1-based
-//     index of the generating operation in file order.
+//     _atom_site_label, else type_symbol. Occupancy is optional. Optional
+//     _atom_site_disorder_group populates Atom.DisorderGroup (missing and "0"
+//     become empty), and optional _atom_site_label_alt_id or
+//     _atom_site_alternate_location populates Atom.AlternateLocation. ParseCIF
+//     retains all alternative sites; use SelectMainConformer for a reduced
+//     main-conformer snapshot, and InferBonds never bonds mutually exclusive
+//     conformers or zero-occupancy sites by distance.
+//   - Symmetry always uses explicit _space_group_symop_operation_xyz (or legacy
+//     _symmetry_equiv_pos_as_xyz) strings when supplied and non-empty, scalar or
+//     in a loop; Atom.SymmetryOperation is then the 1-based file operation index.
+//     When no explicit operations exist, an explicit standard conventional
+//     setting named by _space_group_name_H-M_alt,
+//     _symmetry_space_group_name_H-M, _space_group_name_Hall, or
+//     _space_group_IT_number / _symmetry_int_tables_number is resolved against
+//     all 230 standard conventional settings (source and BSD-3-Clause license in
+//     spacegroup_data.go). Catalogued non-standard settings (the other 300 IT
+//     settings' H-M/Hall names, origin/axis/glide variants, explicit origin
+//     suffixes, or non-hexagonal-axis R settings), unknown Hall symbols,
+//     conflicting identifiers, and empty explicit operation loops are rejected
+//     with a *ParseError rather than guessed. An H-M string that matches neither
+//     a standard nor a catalogued non-standard setting falls back to P1 identity
+//     only with an explicit warning DiagnosticSymmetrySource (never silent, and
+//     P1 never fabricates symmetry); the same P1 diagnostic is used when no
+//     space-group information exists at all. Every symmetry choice is recorded
+//     in Structure.Diagnostics with Kind=DiagnosticSymmetrySource.
 //   - Symmetry expansion wraps fractional coordinates into [0,1)^3 and
 //     deduplicates coincident positions arising from the same source site
 //     (special positions) within 0.001 Angstrom; distinct source sites are never
-//     merged. SourceSite is the 0-based atom-site row index. Derived structures
-//     are immutable snapshots; input source sites are never modified.
+//     merged. Special positions and multiplicity relative to the operation
+//     count, near-coincident images within 0.05 Angstrom that are not merged,
+//     and cross-site coincidences within 0.05 Angstrom are reported in
+//     Structure.Diagnostics (bounded detailed counts). SourceSite is the
+//     0-based atom-site row index. Derived structures are immutable snapshots;
+//     input source sites are never modified.
 //   - Explicit _geom_bond_ loops (or scalar tags for one bond) produce Bonds
 //     with Source=BondSourceFile, Kind=BondKindUnspecified, OrderKnown=false,
 //     and dense BondID values. Endpoints use _geom_bond_atom_site_label_1/2
@@ -70,7 +95,8 @@ import (
 //     unreliable mappings are never guessed. Bond distances and bond-order/type
 //     tags are not used, and no bonds are inferred when _geom_bond_ is absent.
 //
-// Use InferBonds for explicit-preserving distance inference.
+// Use InferBonds for explicit-preserving distance inference and
+// SelectMainConformer for a deterministic main-conformer snapshot.
 func ParseCIF(ctx context.Context, r io.Reader, limits Limits) (*Structure, error) {
 	if ctx == nil {
 		return nil, errors.New("chem: nil context")
@@ -104,13 +130,21 @@ func ParseCIF(ctx context.Context, r io.Reader, limits Limits) (*Structure, erro
 		return nil, err
 	}
 
-	ops, implicitIdentity, err := parseCIFSymmetryOps(block)
+	sym, err := resolveCIFSymmetry(block, lat)
 	if err != nil {
 		return nil, err
 	}
-	if len(ops) == 0 {
-		ops = []symOp{identitySymOp()}
-		implicitIdentity = true
+	ops := sym.ops
+	implicitIdentity := sym.implicitIdentity
+	diagnostics := append([]Diagnostic(nil), sym.diagnostics...)
+	if len(blocks) > 1 {
+		diagnostics = append(diagnostics, Diagnostic{
+			Kind: DiagnosticDataBlock,
+			Message: fmt.Sprintf("selected data block %s with atom sites among %d data_ blocks; skipped %d non-selected block(s), all syntax-validated",
+				block.name, len(blocks), len(blocks)-1),
+			Line:   block.line,
+			Column: block.col,
+		})
 	}
 	if len(ops) > lim.MaxSymmetryOperations {
 		return nil, limitErr("MaxSymmetryOperations", int64(lim.MaxSymmetryOperations), int64(len(ops)))
@@ -132,16 +166,15 @@ func ParseCIF(ctx context.Context, r io.Reader, limits Limits) (*Structure, erro
 		return nil, limitErr("MaxCellInstances (symmetry expansion instances)", int64(lim.MaxCellInstances), int64(lim.MaxCellInstances)+1)
 	}
 
-	// Per-source-site deduplication guarantees at least one output atom per
-	// source site, so source site count never exceeds expanded atom count.
-	// Also guard MaxAtoms when expansion of a single source site exceeds it.
 	atoms := make([]Atom, 0, len(sites))
 	mergeTolSq := symmetryMergeTolAng * symmetryMergeTolAng
+	observations := make([]specialSiteObservation, 0)
 	for i, site := range sites {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		seenPos := make([]Fractional, 0, min(numOps, 32))
+		minOtherDistSq := math.Inf(1)
 		for j, op := range ops {
 			if j%64 == 0 {
 				if err := ctx.Err(); err != nil {
@@ -163,9 +196,13 @@ func ParseCIF(ctx context.Context, r io.Reader, limits Limits) (*Structure, erro
 					frac[2] - prev[2] - math.Round(frac[2]-prev[2]),
 				}
 				cart := lat.FractionalToCartesian(d)
-				if dot3(cart, cart) <= mergeTolSq {
+				d2 := dot3(cart, cart)
+				if d2 <= mergeTolSq {
 					duplicate = true
 					break
+				}
+				if d2 < minOtherDistSq {
+					minOtherDistSq = d2
 				}
 			}
 			if duplicate {
@@ -190,10 +227,24 @@ func ParseCIF(ctx context.Context, r io.Reader, limits Limits) (*Structure, erro
 				HasFractional:     true,
 				Occupancy:         site.occupancy,
 				OccupancyKnown:    site.occupancyKnown,
-				AlternateLocation: "",
-				DisorderGroup:     "",
+				AlternateLocation: site.altLocation,
+				DisorderGroup:     site.disorderGroup,
 			})
 		}
+		deduped := numOps - len(seenPos)
+		nearDist := math.Sqrt(minOtherDistSq)
+		if deduped > 0 || nearDist < specialPositionNearTolAng {
+			observations = append(observations, specialSiteObservation{
+				label: site.label, line: site.line, col: site.col,
+				siteIndex: i, mult: len(seenPos), opsCount: numOps, deduped: deduped, nearDist: nearDist,
+			})
+		}
+	}
+
+	diagnostics = appendSpecialPositionDiagnostics(diagnostics, observations)
+	diagnostics, err = appendSiteOverlapDiagnostics(ctx, diagnostics, atoms, lat)
+	if err != nil {
+		return nil, err
 	}
 
 	bonds, err := extractCIFGeomBonds(ctx, block, lat, ops, implicitIdentity, sites, atoms, lim.MaxBonds)
@@ -203,11 +254,51 @@ func ParseCIF(ctx context.Context, r io.Reader, limits Limits) (*Structure, erro
 
 	cellCopy := lat
 	return &Structure{
-		Epoch: 0,
-		Atoms: atoms,
-		Bonds: bonds,
-		Cell:  &cellCopy,
+		Epoch:       0,
+		Atoms:       atoms,
+		Bonds:       bonds,
+		Cell:        &cellCopy,
+		Diagnostics: diagnostics,
 	}, nil
+}
+
+const maxDetailedGeometryDiagnostics = 256
+
+type specialSiteObservation struct {
+	label     string
+	line      int
+	col       int
+	siteIndex int
+	mult      int
+	opsCount  int
+	deduped   int
+	nearDist  float64
+}
+
+func appendSpecialPositionDiagnostics(diags []Diagnostic, obs []specialSiteObservation) []Diagnostic {
+	detailed := 0
+	for _, o := range obs {
+		if detailed >= maxDetailedGeometryDiagnostics {
+			break
+		}
+		var msg string
+		if o.deduped > 0 {
+			msg = fmt.Sprintf("atom site %s (source site %d) is a special position: multiplicity %d from %d symmetry operations (%d duplicate images merged within %.4g A)",
+				o.label, o.siteIndex, o.mult, o.opsCount, o.deduped, symmetryMergeTolAng)
+		} else {
+			msg = fmt.Sprintf("atom site %s (source site %d) has near-coincident symmetry images separated by %.6g A, above the %.4g A merge tolerance; multiplicity %d from %d operations (possible off-special-position or tolerance issue)",
+				o.label, o.siteIndex, o.nearDist, symmetryMergeTolAng, o.mult, o.opsCount)
+		}
+		diags = append(diags, Diagnostic{Kind: DiagnosticSpecialPosition, Message: msg, Line: o.line, Column: o.col})
+		detailed++
+	}
+	if len(obs) > detailed {
+		diags = append(diags, Diagnostic{
+			Kind:    DiagnosticSpecialPosition,
+			Message: fmt.Sprintf("special-position/near-coincident diagnostics truncated: showing %d of %d affected source sites", detailed, len(obs)),
+		})
+	}
+	return diags
 }
 
 func parseCIFLattice(block *cifBlock) (Lattice, error) {
@@ -237,43 +328,6 @@ func parseCIFLattice(block *cifBlock) (Lattice, error) {
 	return lat, nil
 }
 
-func parseCIFSymmetryOps(block *cifBlock) ([]symOp, bool, error) {
-	candidates := []string{"_space_group_symop_operation_xyz", "_symmetry_equiv_pos_as_xyz"}
-	for _, tag := range candidates {
-		if v, ok := block.scalars[tag]; ok {
-			if v.missing {
-				continue
-			}
-			op, err := parseSymmetryOperation(v.text, v.line, v.col)
-			if err != nil {
-				return nil, false, err
-			}
-			return []symOp{op}, false, nil
-		}
-		for _, lp := range block.loops {
-			ci := lp.colIndex(tag)
-			if ci < 0 {
-				continue
-			}
-			rows := lp.rows()
-			ops := make([]symOp, 0, rows)
-			for r := 0; r < rows; r++ {
-				val := lp.values[r*len(lp.tags)+ci]
-				if val.missing {
-					return nil, false, parseErr("CIF", val.line, val.col, "missing symmetry operation in column %s", tag)
-				}
-				op, err := parseSymmetryOperation(val.text, val.line, val.col)
-				if err != nil {
-					return nil, false, err
-				}
-				ops = append(ops, op)
-			}
-			return ops, false, nil
-		}
-	}
-	return nil, true, nil
-}
-
 type cifAtomSite struct {
 	frac           Fractional
 	elem           Element
@@ -282,6 +336,8 @@ type cifAtomSite struct {
 	siteID         string
 	occupancy      float64
 	occupancyKnown bool
+	disorderGroup  string
+	altLocation    string
 	line           int
 	col            int
 }
@@ -344,6 +400,11 @@ func extractAtomRows(lp *cifLoop, lat Lattice) ([]cifAtomSite, error) {
 	idIdx := lp.colIndex("_atom_site_id")
 	typeIdx := lp.colIndex("_atom_site_type_symbol")
 	occIdx := lp.colIndex("_atom_site_occupancy")
+	disorderIdx := lp.colIndex("_atom_site_disorder_group")
+	altIdx := lp.colIndex("_atom_site_label_alt_id")
+	if altIdx < 0 {
+		altIdx = lp.colIndex("_atom_site_alternate_location")
+	}
 	fx := lp.colIndex("_atom_site_fract_x")
 	fy := lp.colIndex("_atom_site_fract_y")
 	fz := lp.colIndex("_atom_site_fract_z")
@@ -457,6 +518,17 @@ func extractAtomRows(lp *cifLoop, lat Lattice) ([]cifAtomSite, error) {
 		if idIdx >= 0 && !row[idIdx].missing {
 			siteID = row[idIdx].text
 		}
+		disorderGroup := ""
+		if disorderIdx >= 0 && !row[disorderIdx].missing {
+			disorderGroup = strings.TrimSpace(row[disorderIdx].text)
+			if disorderGroup == "0" {
+				disorderGroup = ""
+			}
+		}
+		altLocation := ""
+		if altIdx >= 0 && !row[altIdx].missing {
+			altLocation = strings.TrimSpace(row[altIdx].text)
+		}
 		sites = append(sites, cifAtomSite{
 			frac:           frac,
 			elem:           elem,
@@ -465,6 +537,8 @@ func extractAtomRows(lp *cifLoop, lat Lattice) ([]cifAtomSite, error) {
 			siteID:         siteID,
 			occupancy:      occ,
 			occupancyKnown: occKnown,
+			disorderGroup:  disorderGroup,
+			altLocation:    altLocation,
 			line:           row[0].line,
 			col:            row[0].col,
 		})

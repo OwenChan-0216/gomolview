@@ -10,13 +10,15 @@ import (
 )
 
 const (
-	defaultMaxBytes     = 32 << 20
-	defaultMaxAtoms     = 100_000
-	defaultMaxBonds     = 2_000_000
-	defaultMaxSymOps    = 256
-	defaultMaxInstances = 10_000_000
-	maxLineBytes        = 1 << 20
-	symmetryMergeTolAng = 1e-3
+	defaultMaxBytes           = 32 << 20
+	defaultMaxAtoms           = 100_000
+	defaultMaxBonds           = 2_000_000
+	defaultMaxSymOps          = 256
+	defaultMaxInstances       = 10_000_000
+	maxLineBytes              = 1 << 20
+	symmetryMergeTolAng       = 1e-3
+	specialPositionNearTolAng = 0.05
+	siteOverlapTolAng         = 0.05
 )
 
 var errByteLimit = errors.New("chem: input exceeds MaxBytes")

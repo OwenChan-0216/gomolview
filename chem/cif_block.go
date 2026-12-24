@@ -10,6 +10,7 @@ import (
 const (
 	maxLoopColumns        = 4096
 	maxRetainedLoopValues = 4_000_000
+	maxCIFDataBlocks      = 4096
 )
 
 type cifValue struct {
@@ -45,6 +46,7 @@ func (l *cifLoop) rows() int {
 type cifBlock struct {
 	scalars map[string]cifValue
 	loops   []cifLoop
+	name    string
 	line    int
 	col     int
 	endLine int
@@ -52,9 +54,10 @@ type cifBlock struct {
 }
 
 type cifStreamParser struct {
-	lex     *cifLexer
-	peeked  cifToken
-	hasPeek bool
+	lex            *cifLexer
+	peeked         cifToken
+	hasPeek        bool
+	retainedValues int
 }
 
 func (p *cifStreamParser) peek() (cifToken, error) {
@@ -87,7 +90,7 @@ func parseCIFBlocks(ctx context.Context, lex *cifLexer, lim Limits) ([]*cifBlock
 	}
 
 	var blocks []*cifBlock
-	block := &cifBlock{scalars: make(map[string]cifValue), line: first.line, col: first.col}
+	block := &cifBlock{scalars: make(map[string]cifValue), name: first.text, line: first.line, col: first.col}
 	seenTags := make(map[string]int)
 
 	for {
@@ -101,12 +104,15 @@ func parseCIFBlocks(ctx context.Context, lex *cifLexer, lim Limits) ([]*cifBlock
 		if peeked.kind == cifTokenEOF || peeked.kind == cifTokenData {
 			block.endLine = peeked.line
 			block.endCol = peeked.col
+			if len(blocks) >= maxCIFDataBlocks {
+				return nil, limitErr("CIF data_ blocks", maxCIFDataBlocks, int64(len(blocks)+1))
+			}
 			blocks = append(blocks, block)
 			_, _ = p.next()
 			if peeked.kind == cifTokenEOF {
 				return blocks, nil
 			}
-			block = &cifBlock{scalars: make(map[string]cifValue), line: peeked.line, col: peeked.col}
+			block = &cifBlock{scalars: make(map[string]cifValue), name: peeked.text, line: peeked.line, col: peeked.col}
 			seenTags = make(map[string]int)
 			continue
 		}
@@ -287,10 +293,13 @@ func parseCIFLoop(ctx context.Context, p *cifStreamParser, loopTok cifToken, see
 			return cifLoop{}, limitErr("MaxBonds (geom-bond rows)", int64(lim.MaxBonds), int64(rows))
 		}
 		if retain {
-			if len(values) > maxRetainedLoopValues-ncols {
-				return cifLoop{}, limitErr("CIF loop values (bounded parser capacity)", maxRetainedLoopValues, int64(len(values)+ncols))
+			nextLoop := len(values) + ncols
+			nextTotal := p.retainedValues + ncols
+			if nextLoop > maxRetainedLoopValues || nextTotal > maxRetainedLoopValues {
+				return cifLoop{}, limitErr("CIF loop values (bounded parser capacity)", maxRetainedLoopValues, int64(nextTotal))
 			}
 			values = append(values, rowBuf...)
+			p.retainedValues = nextTotal
 		}
 		rowBuf = rowBuf[:0]
 	}

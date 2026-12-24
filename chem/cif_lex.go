@@ -35,11 +35,12 @@ func (t cifToken) isValue() bool {
 }
 
 type cifLexer struct {
-	ctx  context.Context
-	r    *bufio.Reader
-	line int
-	col  int
-	ops  int
+	ctx    context.Context
+	r      *bufio.Reader
+	line   int
+	col    int
+	ops    int
+	prevCR bool
 }
 
 func newCIFLexer(ctx context.Context, br *bufio.Reader) *cifLexer {
@@ -52,11 +53,20 @@ func (l *cifLexer) consume() (byte, error) {
 		return 0, err
 	}
 	l.ops++
-	if b == '\n' {
+	switch b {
+	case '\r':
 		l.line++
 		l.col = 1
-	} else {
+		l.prevCR = true
+	case '\n':
+		if !l.prevCR {
+			l.line++
+		}
+		l.col = 1
+		l.prevCR = false
+	default:
 		l.col++
+		l.prevCR = false
 	}
 	return b, nil
 }
@@ -170,7 +180,7 @@ func (l *cifLexer) readTextField(line, col int) (cifToken, error) {
 			return cifToken{}, l.wrapReadErr(err, l.line, l.col)
 		}
 		buf = append(buf, c)
-		lineStart = c == '\n'
+		lineStart = c == '\n' || c == '\r'
 	}
 }
 
@@ -189,6 +199,11 @@ func (l *cifLexer) readQuoted(line, col int, quote byte) (cifToken, error) {
 		}
 		if b == '\n' || b == '\r' {
 			return cifToken{}, parseErr("CIF", l.line, l.col, "quoted string cannot span multiple lines")
+		}
+		if l.ops&1023 == 0 {
+			if err := l.ctx.Err(); err != nil {
+				return cifToken{}, err
+			}
 		}
 		c, err := l.consume()
 		if err != nil {
@@ -225,6 +240,11 @@ func (l *cifLexer) readWord(line, col int) (cifToken, error) {
 		if isCIFSpace(b) {
 			break
 		}
+		if l.ops&1023 == 0 {
+			if err := l.ctx.Err(); err != nil {
+				return cifToken{}, err
+			}
+		}
 		c, err := l.consume()
 		if err != nil {
 			return cifToken{}, l.wrapReadErr(err, l.line, l.col)
@@ -244,6 +264,9 @@ func (l *cifLexer) readWord(line, col int) (cifToken, error) {
 	case lower == "global_":
 		return cifToken{kind: cifTokenGlobal, text: text, line: line, col: col}, nil
 	case strings.HasPrefix(lower, "data_"):
+		if len(text) == len("data_") {
+			return cifToken{}, parseErr("CIF", line, col, "data_ header requires a non-empty block code")
+		}
 		return cifToken{kind: cifTokenData, text: text, line: line, col: col}, nil
 	case strings.HasPrefix(lower, "save_"):
 		return cifToken{kind: cifTokenSave, text: text, line: line, col: col}, nil
