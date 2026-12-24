@@ -104,3 +104,55 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '0'
         run: go build -tags=mygo_nowebview -mod=readonly ./...
+
+  benchmark:
+    name: Benchmark baseline (non-gating)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache: true
+      - name: Run baseline benchmarks
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          mkdir -p bench-results
+          {
+            uname -a
+            go version
+            lscpu 2>/dev/null || true
+            echo "initial loadavg: $(cat /proc/loadavg)"
+          } > bench-results/environment.txt
+          go test -run '^$' -benchmem -benchtime=200ms -count=5 \
+            -bench '^(BenchmarkRender|BenchmarkInteractivePixelBudget|BenchmarkRenderSelection|BenchmarkRenderStages|BenchmarkRenderCancel|BenchmarkPick)$' \
+            ./internal/raster | tee bench-results/raster.txt
+          go test -run '^$' -benchmem -benchtime=200ms -count=5 \
+            -bench '^BenchmarkInferBonds2000$' \
+            ./chem | tee bench-results/chem.txt
+          echo "final loadavg: $(cat /proc/loadavg)" >> bench-results/environment.txt
+          {
+            echo '## Benchmark baseline (informational)'
+            echo
+            echo 'Benchmarks ran with CGO_ENABLED=0 and without -race. Shared GitHub-hosted runner timings are recorded for trend comparison only and are never a pass/fail threshold.'
+            echo
+            echo '```text'
+            cat bench-results/environment.txt
+            echo '```'
+            echo "Raw outputs are attached in the benchmark-results artifact of this workflow run."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload benchmark results
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: bench-results/
+          if-no-files-found: error
+          retention-days: 14
