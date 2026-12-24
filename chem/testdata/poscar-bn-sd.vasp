@@ -1,0 +1,14 @@
+Synthetic BN with selective dynamics
+2.0
+2.0 0.0 0.0
+0.0 2.0 0.0
+0.0 0.0 2.0
+B N
+1 1
+Selective dynamics
+Cartesian
+0.5 0.25 0.0 T F t
+0.25 0.5 0.25 F F T
+Cartesian
+0.1 0.2 0.3
+0.4 0.5 0.6
