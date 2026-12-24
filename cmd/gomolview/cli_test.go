@@ -32,7 +32,7 @@ func TestRunSummaryTextWithoutOutput(t *testing.T) {
 	out := stdout.String()
 	for _, want := range []string{
 		"model_epoch: 1\n",
-		"atoms: 1\n",
+		"atoms: 424\n",
 		"periodic: true\n",
 		"representation: wireframe\n",
 		"supercell: [2, 2, 2]\n",
@@ -87,8 +87,8 @@ func TestRunSummaryJSONStableAndSupercell(t *testing.T) {
 	if got["periodic"] != true {
 		t.Errorf("periodic = %v, want true", got["periodic"])
 	}
-	if got["atoms"] != float64(1) {
-		t.Errorf("atoms = %v, want 1", got["atoms"])
+	if got["atoms"] != float64(424) {
+		t.Errorf("atoms = %v, want 424", got["atoms"])
 	}
 	supercell, ok := got["supercell"].([]any)
 	if !ok || len(supercell) != 3 || supercell[0] != float64(2) || supercell[1] != float64(2) || supercell[2] != float64(2) {
@@ -369,7 +369,7 @@ func waterPath() string {
 }
 
 func crystalPath() string {
-	return filepath.Join("..", "..", "testdata", "corpus", "p1-simple-cubic.cif")
+	return filepath.Join("..", "..", "testdata", "corpus", "mof-mof5-1516287.cif")
 }
 
 func mustReadFile(t *testing.T, path string) []byte {
@@ -408,5 +408,57 @@ func TestRunExtXYZSummary(t *testing.T) {
 	}
 	if !summary.Periodic || summary.Atoms == 0 {
 		t.Fatalf("unexpected ExtXYZ summary: %+v", summary)
+	}
+}
+
+func TestRunCorpusSamplesPNG(t *testing.T) {
+	cases := []struct {
+		name     string
+		atoms    int
+		periodic bool
+	}{
+		{"mof-mof5-1516287.cif", 424, true},
+		{"mof-utsa74-4130301.cif", 360, true},
+		{"md-water-rvv10-frame10.extxyz", 96, true},
+		{"md-tio2-water-frame100.xyz", 480, false},
+		{"protein-lysozyme-1lyz.extxyz", 1001, false},
+		{"protein-ubiquitin-1ubq.extxyz", 602, false},
+		{"complex-cobalamin-2313075.extxyz", 103, false},
+		{"complex-ni-porphyrin-1502956.extxyz", 221, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			outPath := filepath.Join(t.TempDir(), "out.png")
+			var stdout bytes.Buffer
+			if err := runWithWriter([]string{
+				"-input", filepath.Join("..", "..", "testdata", "corpus", tc.name),
+				"-out", outPath,
+				"-width", "320",
+				"-height", "240",
+				"-summary",
+				"-json",
+			}, &stdout); err != nil {
+				t.Fatal(err)
+			}
+			var summary viewer.Summary
+			if err := json.Unmarshal(stdout.Bytes(), &summary); err != nil {
+				t.Fatalf("decode summary JSON: %v\n%s", err, stdout.String())
+			}
+			if summary.Atoms != tc.atoms || summary.Periodic != tc.periodic {
+				t.Errorf("summary = %+v, want atoms=%d periodic=%t", summary, tc.atoms, tc.periodic)
+			}
+			f, err := os.Open(outPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = f.Close() }()
+			img, err := png.Decode(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if img.Bounds().Dx() != 320 || img.Bounds().Dy() != 240 {
+				t.Fatalf("PNG bounds = %v, want 320x240", img.Bounds())
+			}
+		})
 	}
 }
