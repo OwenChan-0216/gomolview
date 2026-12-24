@@ -2,7 +2,6 @@
 package main
 
 import (
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +29,7 @@ func main() {
 
 type cliOptions struct {
 	input          string
+	format         string
 	output         string
 	width          int
 	height         int
@@ -78,7 +78,7 @@ func runWithWriter(args []string, stdout io.Writer) error {
 	}
 
 	ctx := context.Background()
-	structure, err := loadStructure(ctx, opts.input)
+	structure, err := loadStructureWithFormat(ctx, opts.input, opts.format)
 	if err != nil {
 		return err
 	}
@@ -173,7 +173,8 @@ func runWithWriter(args []string, stdout io.Writer) error {
 
 func newCLIFlagSet(opts *cliOptions, repName *string) *flag.FlagSet {
 	flags := flag.NewFlagSet("gomolview", flag.ContinueOnError)
-	flags.StringVar(&opts.input, "input", "", "input XYZ, ExtXYZ, or CIF structure (optionally .gz)")
+	flags.StringVar(&opts.input, "input", "", "input structure file (optionally .gz)")
+	flags.StringVar(&opts.format, "format", "auto", "structure format: auto, xyz, extxyz, cif, cif2, mmcif, poscar, gro, gen, mol, sdf, mol2, pdb, gjf, orca, cp2k, qe, qeout, lammps-dump, xsf")
 	flags.StringVar(&opts.output, "out", "", "output PNG path")
 	flags.IntVar(&opts.width, "width", 1280, "output width in physical pixels")
 	flags.IntVar(&opts.height, "height", 720, "output height in physical pixels")
@@ -197,7 +198,8 @@ func writeUsage(w io.Writer) {
 Usage:
   gomolview -input <structure> (-out <image.png> | -window | -summary | -json | -measure id1,id2) [options]
 
-Supported input formats: .xyz, .extxyz, .cif (optionally .gz).
+Supported input formats: XYZ, ExtXYZ, CIF, CIF2, mmCIF, POSCAR/CONTCAR, GRO, GEN, MOL, SDF, MOL2, PDB, GJF, ORCA, CP2K, QE pw.in/pw.out, LAMMPS dump, and XSF (optionally .gz).
+Use -format to override format detection for ambiguous filenames such as .inp.
 Double-clicking the executable runs without arguments and exits after printing this help;
 run from a terminal or shortcut with arguments, or pass -window to open the viewer window.
 
@@ -440,48 +442,6 @@ func writeJSONResults(stdout io.Writer, emitSummary bool, summary viewer.Summary
 		return fmt.Errorf("encode JSON output: %w", err)
 	}
 	return nil
-}
-
-func loadStructure(ctx context.Context, path string) (*chem.Structure, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("open structure: %w", err)
-	}
-	defer func() { _ = file.Close() }()
-
-	var reader io.Reader = file
-	if strings.HasSuffix(strings.ToLower(path), ".gz") {
-		gz, err := gzip.NewReader(file)
-		if err != nil {
-			return nil, fmt.Errorf("open gzip stream: %w", err)
-		}
-		defer func() { _ = gz.Close() }()
-		reader = gz
-	}
-
-	limits := chem.DefaultLimits()
-	innerName := strings.TrimSuffix(strings.ToLower(path), ".gz")
-	ext := filepath.Ext(innerName)
-	var structure *chem.Structure
-	switch ext {
-	case ".xyz":
-		structure, err = chem.ParseXYZ(ctx, reader, limits)
-	case ".extxyz":
-		structure, err = chem.ParseExtXYZ(ctx, reader, limits)
-	case ".cif":
-		structure, err = chem.ParseCIF(ctx, reader, limits)
-	default:
-		return nil, fmt.Errorf("unsupported structure extension %q", ext)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("parse structure: %w", err)
-	}
-	structure.Bonds, err = chem.InferBonds(ctx, structure, limits, chem.BondInferenceOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("infer bonds: %w", err)
-	}
-	structure.Epoch = 1
-	return structure, nil
 }
 
 func writePNG(path string, img image.Image) error {
