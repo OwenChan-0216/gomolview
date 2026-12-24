@@ -42,8 +42,10 @@ type cliOptions struct {
 	representation viewer.Representation
 	selectOccs     []chem.AtomOccurrence
 	selectSet      bool
+	selectArg      string
 	measurePair    [2]chem.BaseCellAtomID
 	measureSet     bool
+	measureArg     string
 	jsonOutput     bool
 	expectedRev    uint64
 }
@@ -62,7 +64,15 @@ func run(args []string) error {
 }
 
 func runWithWriter(args []string, stdout io.Writer) error {
+	if len(args) == 0 {
+		writeUsage(stdout)
+		return errors.New("input is required: pass -input <file>, -window, or -h for help")
+	}
 	opts, err := parseFlags(args)
+	if errors.Is(err, flag.ErrHelp) {
+		writeUsage(stdout)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -161,26 +171,58 @@ func runWithWriter(args []string, stdout io.Writer) error {
 	return nil
 }
 
+func newCLIFlagSet(opts *cliOptions, repName *string) *flag.FlagSet {
+	flags := flag.NewFlagSet("gomolview", flag.ContinueOnError)
+	flags.StringVar(&opts.input, "input", "", "input XYZ, ExtXYZ, or CIF structure (optionally .gz)")
+	flags.StringVar(&opts.output, "out", "", "output PNG path")
+	flags.IntVar(&opts.width, "width", 1280, "output width in physical pixels")
+	flags.IntVar(&opts.height, "height", 720, "output height in physical pixels")
+	flags.IntVar(&opts.cells, "cells", 1, "uniform supercell multiplier")
+	flags.Float64Var(&opts.scale, "scale", 1, "internal render scale in (0,1]")
+	flags.BoolVar(&opts.window, "window", false, "open the native MyGo viewer window")
+	flags.BoolVar(&opts.headless, "headless", false, "run without a native window (default when -window is not set; incompatible with -window)")
+	flags.BoolVar(&opts.controls, "controls", true, "show the controls sidebar in the native window")
+	flags.BoolVar(&opts.summary, "summary", false, "print the structure summary")
+	flags.StringVar(repName, "representation", "ball-and-stick", "representation: ball-and-stick, wireframe, or cpk")
+	flags.StringVar(&opts.selectArg, "select", "", "comma-separated base-cell atom IDs to select")
+	flags.StringVar(&opts.measureArg, "measure", "", "measure distance in angstroms between two base-cell atom IDs (id1,id2)")
+	flags.BoolVar(&opts.jsonOutput, "json", false, "emit summary or measurement as JSON (defaults to summary without -measure)")
+	flags.Uint64Var(&opts.expectedRev, "expected-rev", 0, "expected session revision for optimistic updates (0 uses current revision)")
+	return flags
+}
+
+func writeUsage(w io.Writer) {
+	_, _ = io.WriteString(w, `GoMolView renders molecular and crystallographic structures as PNG images or in a native window.
+
+Usage:
+  gomolview -input <structure> (-out <image.png> | -window | -summary | -json | -measure id1,id2) [options]
+
+Supported input formats: .xyz, .extxyz, .cif (optionally .gz).
+Double-clicking the executable runs without arguments and exits after printing this help;
+run from a terminal or shortcut with arguments, or pass -window to open the viewer window.
+
+Examples:
+  gomolview -input water.xyz -out water.png
+  gomolview -input crystal.cif -window
+  gomolview -input water.xyz -summary
+
+Options:
+`)
+	var repName string
+	flags := newCLIFlagSet(&cliOptions{}, &repName)
+	flags.SetOutput(w)
+	flags.PrintDefaults()
+}
+
 func parseFlags(args []string) (cliOptions, error) {
 	var opts cliOptions
-	flags := flag.NewFlagSet("gomolview", flag.ContinueOnError)
+	var repName string
+	flags := newCLIFlagSet(&opts, &repName)
 	flags.SetOutput(io.Discard)
-	input := flags.String("input", "", "input XYZ, ExtXYZ, or CIF structure (optionally .gz)")
-	output := flags.String("out", "", "output PNG path")
-	width := flags.Int("width", 1280, "output width in physical pixels")
-	height := flags.Int("height", 720, "output height in physical pixels")
-	cells := flags.Int("cells", 1, "uniform supercell multiplier")
-	scale := flags.Float64("scale", 1, "internal render scale in (0,1]")
-	window := flags.Bool("window", false, "open the native MyGo viewer window")
-	headless := flags.Bool("headless", false, "run without a native window (default when -window is not set; incompatible with -window)")
-	controls := flags.Bool("controls", true, "show the controls sidebar in the native window")
-	summary := flags.Bool("summary", false, "print the structure summary")
-	repName := flags.String("representation", "ball-and-stick", "representation: ball-and-stick, wireframe, or cpk")
-	selectIDs := flags.String("select", "", "comma-separated base-cell atom IDs to select")
-	measure := flags.String("measure", "", "measure distance in angstroms between two base-cell atom IDs (id1,id2)")
-	jsonOutput := flags.Bool("json", false, "emit summary or measurement as JSON (defaults to summary without -measure)")
-	expectedRev := flags.Uint64("expected-rev", 0, "expected session revision for optimistic updates (0 uses current revision)")
 	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return opts, flag.ErrHelp
+		}
 		return opts, fmt.Errorf("parse flags: %w", err)
 	}
 	if flags.NArg() != 0 {
@@ -195,53 +237,41 @@ func parseFlags(args []string) (cliOptions, error) {
 		}
 	})
 
-	rep, err := parseRepresentation(*repName)
+	rep, err := parseRepresentation(repName)
 	if err != nil {
 		return opts, err
 	}
-	if *width <= 0 || *height <= 0 {
+	if opts.width <= 0 || opts.height <= 0 {
 		return opts, fmt.Errorf("width and height must be positive")
 	}
-	if *cells <= 0 {
+	if opts.cells <= 0 {
 		return opts, fmt.Errorf("cells must be positive")
 	}
-	if *input == "" {
-		return opts, fmt.Errorf("input is required")
+	if opts.input == "" {
+		return opts, fmt.Errorf("input is required: pass -input <file> (or -h for help)")
 	}
-	if *window && *headless {
+	if opts.window && opts.headless {
 		return opts, fmt.Errorf("-headless and -window cannot be combined")
 	}
 	if opts.selectSet {
-		occurrences, err := parseSelection(*selectIDs)
+		occurrences, err := parseSelection(opts.selectArg)
 		if err != nil {
 			return opts, err
 		}
 		opts.selectOccs = occurrences
 	}
 	if opts.measureSet {
-		pair, err := parseMeasurePair(*measure)
+		pair, err := parseMeasurePair(opts.measureArg)
 		if err != nil {
 			return opts, err
 		}
 		opts.measurePair = pair
 	}
-	if *output == "" && !*window && !*summary && !opts.measureSet && !*jsonOutput {
+	if opts.output == "" && !opts.window && !opts.summary && !opts.measureSet && !opts.jsonOutput {
 		return opts, fmt.Errorf("out is required without -window, -summary, -measure, or -json")
 	}
 
-	opts.input = *input
-	opts.output = *output
-	opts.width = *width
-	opts.height = *height
-	opts.cells = *cells
-	opts.scale = *scale
-	opts.window = *window
-	opts.headless = *headless
-	opts.controls = *controls
-	opts.summary = *summary
 	opts.representation = rep
-	opts.jsonOutput = *jsonOutput
-	opts.expectedRev = *expectedRev
 	return opts, nil
 }
 
