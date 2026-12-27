@@ -8,7 +8,7 @@ import (
 	"github.com/OwenChan-0216/gomolview/viewer"
 )
 
-func (p *presenter) startPick(localX, localY float32) {
+func (p *presenter) startPick(localX, localY float32, mode viewer.SelectionMode) {
 	if p.picker == nil {
 		return
 	}
@@ -43,12 +43,12 @@ func (p *presenter) startPick(localX, localY float32) {
 		result, found, err := p.picker.Pick(ctx, snap, w, h, px, py, p.renderOpts)
 		p.ctxUI.Post(func() {
 			defer close(done)
-			p.applyPick(ctx, seq, result, found, err)
+			p.applyPick(ctx, seq, result, found, err, mode)
 		})
 	}()
 }
 
-func (p *presenter) applyPick(ctx context.Context, seq uint64, result viewer.PickResult, found bool, err error) {
+func (p *presenter) applyPick(ctx context.Context, seq uint64, result viewer.PickResult, found bool, err error, mode viewer.SelectionMode) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -78,7 +78,7 @@ func (p *presenter) applyPick(ctx context.Context, seq uint64, result viewer.Pic
 	default:
 		return
 	}
-	if selErr := p.session.SelectAtoms(viewer.SelectionReplace, atoms); selErr != nil {
+	if selErr := p.session.SelectAtoms(mode, atoms); selErr != nil {
 		p.mu.Lock()
 		p.pickErr = selErr
 		p.mu.Unlock()

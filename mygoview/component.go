@@ -51,8 +51,9 @@ type Options struct {
 	OnClick func(x, y float32)
 	// Picker casts click rays for default atom and bond selection. When nil
 	// and Renderer implements Picker (as *viewer.Renderer does), Renderer is
-	// used. A picked atom replaces the selection; a picked bond selects both
-	// endpoints, in either case without moving the camera.
+	// used. A plain click replaces the selection (a picked bond selects both
+	// endpoints); Ctrl+click toggles the picked atoms in the selection. Neither
+	// moves the camera.
 	Picker Picker
 	// OnPick runs on the main thread after a click pick finishes and is not
 	// stale or canceled. found reports whether the ray hit an object; on a
@@ -96,18 +97,29 @@ func New(opts Options) (*Component, error) {
 }
 
 // View builds a native ui.Bitmap-backed element in the current MyGo view
-// context and mounts a presenter for it. The default style fills its parent
-// and can be extended on the returned element. Cleanup runs when MyGo
-// disposes the element's scope (for example when removed or when the window
-// closes). Calling View on a closed Component returns an inert box. Target
-// sizes beyond 16384 physical pixels on either axis are not rendered.
+// context and mounts a presenter for it. The element is the minimal embedded
+// viewport: it renders only the chemical scene plus two small in-viewport
+// overlays — a Reset view button in the top-right corner and a measurement
+// summary (distance, angle, or dihedral of the most recent 2, 3, or 4 selected
+// atoms) in the bottom-left. Application chrome such as representation
+// buttons, supercell controls, sidebars, and structure summaries belongs to
+// Controls or the host shell and is not added here.
+//
+// Mouse wheel zooms, primary-button drag orbits, Shift+drag or arrow keys pan,
+// a plain click replaces the atom selection, and Ctrl+click toggles it.
+//
+// The default style fills its parent and can be extended on the returned
+// element. Cleanup runs when MyGo disposes the element's scope (for example
+// when removed or when the window closes). Calling View on a closed Component
+// returns an inert box. Target sizes beyond 16384 physical pixels on either
+// axis are not rendered.
 func (c *Component) View() ui.Element {
 	p := c.newPresenter()
 	if p == nil {
 		return ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
 	}
 
-	el := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
+	el := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Focusable()
 	p.el = el
 	p.bitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
 
@@ -128,6 +140,8 @@ func (c *Component) View() ui.Element {
 	})
 	el.OnPointer(p.onPointer)
 	el.OnScroll(p.onScroll)
+	el.OnKey(p.onKey)
+	el.Children(p.overlayChildren)
 
 	ui.OnCleanup(func() {
 		p.stop()
@@ -136,6 +150,40 @@ func (c *Component) View() ui.Element {
 	})
 	go p.runWorker()
 	return el
+}
+
+func (p *presenter) overlayChildren() {
+	ui.Button("Reset view").Key("reset-view").Style(
+		style.Position(style.Absolute),
+		style.Top(8),
+		style.Right(8),
+		style.Padding(3, 8),
+		style.FontSize(12),
+	).OnClick(func() {
+		p.interacting = false
+		if p.idleCancel != nil {
+			p.idleCancel()
+			p.idleCancel = nil
+		}
+		p.session.FitCamera()
+		p.owner.Invalidate()
+	})
+
+	ui.Show(func() bool { return p.measurementText() != "" }, func() {
+		ui.Box().PassThrough(true).Style(
+			style.Position(style.Absolute),
+			style.Left(8),
+			style.Bottom(8),
+			style.Padding(4, 8),
+			style.Radius(4),
+			style.Background(style.RGBA(0, 0, 0, 0.62)),
+		).Children(func() {
+			ui.Text(p.measurementText).Style(
+				style.FontSize(12),
+				style.TextColor(style.RGB(235, 238, 245)),
+			)
+		})
+	})
 }
 
 // Invalidate schedules a new render on the main thread for every mounted
@@ -195,12 +243,14 @@ func (c *Component) newPresenter() *presenter {
 	}
 	ctxUI := ui.Current()
 	baseCtx, baseCancel := context.WithCancel(context.Background())
+	measurer, _ := any(c.opts.Session).(geometryMeasurer)
 	p := &presenter{
 		owner:      c,
 		ctxUI:      ctxUI,
 		session:    c.opts.Session,
 		renderer:   c.opts.Renderer,
 		picker:     c.opts.Picker,
+		measurer:   measurer,
 		renderOpts: c.opts.RenderOptions,
 		onClick:    c.opts.OnClick,
 		onPick:     c.opts.OnPick,
@@ -246,6 +296,7 @@ type presenter struct {
 	session    *viewer.Session
 	renderer   FrameRenderer
 	picker     Picker
+	measurer   geometryMeasurer
 	renderOpts viewer.RenderOptions
 	onClick    func(x, y float32)
 	onPick     func(result viewer.PickResult, found bool)
@@ -581,7 +632,11 @@ func (p *presenter) onPointer(ev ui.PointerEvent) {
 			if p.onClick != nil {
 				p.onClick(ev.X, ev.Y)
 			}
-			p.startPick(ev.X, ev.Y)
+			mode := viewer.SelectionReplace
+			if ev.Mods&ui.Ctrl != 0 {
+				mode = viewer.SelectionToggle
+			}
+			p.startPick(ev.X, ev.Y, mode)
 		}
 	case ui.PointerCancel:
 		wasInteracting := p.dragging || p.interacting
@@ -600,5 +655,30 @@ func (p *presenter) onScroll(ev ui.ScrollEvent) bool {
 	p.session.SetCamera(cam)
 	p.noteInteractiveInput()
 	p.requestInteractiveFrame()
+	return true
+}
+
+const keyPanStepDIP = 48
+
+func (p *presenter) onKey(ev ui.KeyEvent) bool {
+	if ev.Mods&(ui.Ctrl|ui.Alt|ui.Super) != 0 {
+		return false
+	}
+	var dx, dy float32
+	switch ev.Key {
+	case ui.KeyLeft:
+		dx = keyPanStepDIP
+	case ui.KeyRight:
+		dx = -keyPanStepDIP
+	case ui.KeyUp:
+		dy = keyPanStepDIP
+	case ui.KeyDown:
+		dy = -keyPanStepDIP
+	default:
+		return false
+	}
+	cam := panCamera(p.session.Snapshot().Camera, dx, dy, p.vp.h)
+	p.session.SetCamera(cam)
+	p.requestFrame()
 	return true
 }
