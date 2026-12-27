@@ -47,8 +47,10 @@ const (
 	// This is a project display choice, not a chemical or standardized value.
 	ballAndStickVDWScale float32 = 0.30
 
-	wireframeLineWidthPx float32 = 2
-	cellLineWidthPx      float32 = 1
+	wireframeLineWidthPx     float32 = 2
+	cellLineWidthPx          float32 = 1
+	displacementLineWidthPx  float32 = 3
+	maxDisplacementComponent         = 1e6
 )
 
 // Sentinel errors reported by Compile. Callers should match them with errors.Is.
@@ -67,7 +69,10 @@ var (
 	ErrLimitExceeded = errors.New("scene: limit exceeded")
 )
 
-var cellLineColor = Color{0.5, 0.5, 0.5, 1}
+var (
+	cellLineColor         = Color{0.5, 0.5, 0.5, 1}
+	displacementLineColor = Color{0.95, 0.05, 0.75, 1}
+)
 
 // Params specifies display settings for compiling a chem.Structure into a
 // backend-independent Scene. Zero values select documented defaults; negative
@@ -120,6 +125,11 @@ type Params struct {
 	// FlagSelected is orthogonal to FlagHidden and is still set when both
 	// apply. Entries outside the expanded supercell are ignored.
 	HiddenAtoms []chem.AtomOccurrence
+	// Displacements lists per-base-cell-atom display offset vectors in
+	// Angstroms. Non-zero vectors on visible atom occurrences emit an arrow
+	// made of LineSegments with PickID zero and Flags zero; atom IDs absent
+	// from the structure are ignored and duplicate atom IDs are rejected.
+	Displacements []AtomDisplacement
 }
 
 // Compile derives an immutable render snapshot from structure and params. It
@@ -136,6 +146,8 @@ type Params struct {
 // structure.Cell is non-nil) are the 12 edges of the supercell parallelepiped
 // spanned by n[0]*A, n[1]*B, n[2]*C, with PickID zero and no selection/hidden
 // flags. Bonds whose two endpoints coincide in scene space are skipped.
+// Displacement arrows are appended to Lines with PickID zero and do not
+// add entries to Picks.
 func Compile(structure *chem.Structure, params Params) (*Scene, error) {
 	if structure == nil {
 		return nil, ErrNilStructure
@@ -288,6 +300,7 @@ func Compile(structure *chem.Structure, params Params) (*Scene, error) {
 	if hasCell {
 		out.Lines = append(out.Lines, cellLines(cell, n, origin)...)
 	}
+	out.Lines = appendDisplacementLines(out.Lines, entries, p.Displacements, origin)
 	return out, nil
 }
 
@@ -300,10 +313,26 @@ type normalizedParams struct {
 	MaxCellInstances int
 	SelectedAtoms    []chem.AtomOccurrence
 	HiddenAtoms      []chem.AtomOccurrence
+	Displacements    []AtomDisplacement
 }
 
 func normalizeParams(in Params) (normalizedParams, error) {
 	out := normalizedParams(in)
+	if len(in.Displacements) > 0 {
+		out.Displacements = append([]AtomDisplacement(nil), in.Displacements...)
+		seen := make(map[chem.BaseCellAtomID]struct{}, len(out.Displacements))
+		for _, d := range out.Displacements {
+			if _, dup := seen[d.Atom]; dup {
+				return normalizedParams{}, fmt.Errorf("%w: duplicate displacement atom ID %d", ErrInvalidParams, d.Atom)
+			}
+			seen[d.Atom] = struct{}{}
+			for _, c := range d.Vector {
+				if math.IsNaN(c) || math.IsInf(c, 0) || math.Abs(c) > maxDisplacementComponent {
+					return normalizedParams{}, fmt.Errorf("%w: invalid displacement component %v for atom %d", ErrInvalidParams, c, d.Atom)
+				}
+			}
+		}
+	}
 	if in.Representation != RepresentationBallAndStick &&
 		in.Representation != RepresentationWireframe &&
 		in.Representation != RepresentationSpaceFilling {
@@ -483,6 +512,70 @@ func appendPick(s *Scene, flags uint32, target PickTarget) (uint32, error) {
 	}
 	s.Picks = append(s.Picks, target)
 	return uint32(len(s.Picks) - 1), nil
+}
+
+func appendDisplacementLines(lines []LineSegment, entries []occurrenceEntry, displacements []AtomDisplacement, origin chem.Vec3) []LineSegment {
+	if len(displacements) == 0 {
+		return lines
+	}
+	byAtom := make(map[chem.BaseCellAtomID]chem.Vec3, len(displacements))
+	for _, d := range displacements {
+		byAtom[d.Atom] = d.Vector
+	}
+	for _, e := range entries {
+		if e.flags&FlagHidden != 0 {
+			continue
+		}
+		vec, ok := byAtom[e.occ.BaseCellAtom]
+		if !ok {
+			continue
+		}
+		length := math.Sqrt(vec[0]*vec[0] + vec[1]*vec[1] + vec[2]*vec[2])
+		if length == 0 {
+			continue
+		}
+		ux := float32(vec[0] / length)
+		uy := float32(vec[1] / length)
+		uz := float32(vec[2] / length)
+		start := e.center
+		tipCart := e.cart
+		for axis := 0; axis < 3; axis++ {
+			tipCart[axis] += vec[axis]
+		}
+		tip := toSceneVec(tipCart, origin)
+		if tip == start {
+			continue
+		}
+		headLen := float32(0.3 * length)
+		halfWidth := float32(0.15 * length)
+		var ref [3]float32
+		if math.Abs(float64(uz)) < 0.9 {
+			ref = [3]float32{0, 0, 1}
+		} else {
+			ref = [3]float32{1, 0, 0}
+		}
+		px := uy*ref[2] - uz*ref[1]
+		py := uz*ref[0] - ux*ref[2]
+		pz := ux*ref[1] - uy*ref[0]
+		pLen := float32(math.Sqrt(float64(px*px + py*py + pz*pz)))
+		if pLen == 0 {
+			continue
+		}
+		px /= pLen
+		py /= pLen
+		pz /= pLen
+		bx := tip[0] - ux*headLen
+		by := tip[1] - uy*headLen
+		bz := tip[2] - uz*headLen
+		wing1 := Vec3{bx + px*halfWidth, by + py*halfWidth, bz + pz*halfWidth}
+		wing2 := Vec3{bx - px*halfWidth, by - py*halfWidth, bz - pz*halfWidth}
+		lines = append(lines,
+			LineSegment{Start: start, End: tip, Color: displacementLineColor, WidthPx: displacementLineWidthPx},
+			LineSegment{Start: tip, End: wing1, Color: displacementLineColor, WidthPx: displacementLineWidthPx},
+			LineSegment{Start: tip, End: wing2, Color: displacementLineColor, WidthPx: displacementLineWidthPx},
+		)
+	}
+	return lines
 }
 
 func cellLines(cell chem.Lattice, n [3]int, origin chem.Vec3) []LineSegment {

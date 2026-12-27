@@ -69,6 +69,13 @@ type LineSegment struct {
 	PickID  uint32
 }
 
+// AtomDisplacement is a display offset vector in Angstroms for a base-cell atom.
+// It is rendered as non-pickable arrow lines and never alters atom coordinates.
+type AtomDisplacement struct {
+	Atom   chem.BaseCellAtomID
+	Vector chem.Vec3
+}
+
 // Scene is an immutable render snapshot at the corresponding Session revision.
 // PickID zero means no target; every nonzero PickID is an index into Picks,
 // whose first entry is reserved for PickNone. Primitive radii must be positive,

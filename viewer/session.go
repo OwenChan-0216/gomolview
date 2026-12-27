@@ -39,16 +39,17 @@ func (e *StaleRevisionError) Unwrap() error { return ErrStaleRevision }
 // Session owns the mutable state of one viewer document. Its methods are safe
 // for concurrent use. The structure passed to NewSession must remain immutable.
 type Session struct {
-	mu          sync.RWMutex
-	revision    uint64
-	epoch       chem.ModelEpoch
-	structure   *chem.Structure
-	camera      Camera
-	style       Style
-	selection   Selection
-	sceneParams SceneParams
-	scene       *scene.Scene
-	sceneErr    error
+	mu            sync.RWMutex
+	revision      uint64
+	epoch         chem.ModelEpoch
+	structure     *chem.Structure
+	camera        Camera
+	style         Style
+	selection     Selection
+	sceneParams   SceneParams
+	displacements []AtomDisplacement
+	scene         *scene.Scene
+	sceneErr      error
 }
 
 // NewSession creates a session at Revision 1 and compiles its initial scene.
@@ -134,7 +135,7 @@ func (s *Session) SetStyleIfRevision(expected uint64, style Style) error {
 	if s.style == style && s.scene != nil && s.sceneErr == nil {
 		return nil
 	}
-	compiled, err := compileScene(s.structure, style, s.selection, s.sceneParams, s.revision+1)
+	compiled, err := compileScene(s.structure, style, s.selection, s.sceneParams, s.displacements, s.revision+1)
 	if err != nil {
 		return err
 	}
@@ -174,7 +175,8 @@ func (s *Session) SetSelectionIfRevision(expected uint64, selection Selection) e
 }
 
 // SetStructure loads a replacement structure atomically. It preserves the
-// camera, style, and scene parameters, resets the selection, and increments the
+// camera, style, and scene parameters, resets the selection and vibration
+// displacement overlay, and increments the
 // revision and model epoch. If structure.Epoch already equals the current model
 // epoch, the session advances the model epoch by one so stale asynchronous
 // results from the previous structure can still be detected. Compile errors
@@ -204,13 +206,14 @@ func (s *Session) setStructure(expected chem.ModelEpoch, structure *chem.Structu
 		nextEpoch++
 	}
 	nextSelection := Selection{}
-	compiled, err := compileScene(structure, s.style, nextSelection, s.sceneParams, s.revision+1)
+	compiled, err := compileScene(structure, s.style, nextSelection, s.sceneParams, nil, s.revision+1)
 	if err != nil {
 		return err
 	}
 	s.structure = structure
 	s.epoch = nextEpoch
 	s.selection = nextSelection
+	s.displacements = nil
 	s.scene = compiled
 	s.sceneErr = nil
 	s.revision++
@@ -226,7 +229,7 @@ func (s *Session) applySelectionLocked(next Selection) error {
 		s.revision++
 		return nil
 	}
-	compiled, err := compileScene(s.structure, s.style, next, s.sceneParams, s.revision+1)
+	compiled, err := compileScene(s.structure, s.style, next, s.sceneParams, s.displacements, s.revision+1)
 	if err != nil {
 		return err
 	}
