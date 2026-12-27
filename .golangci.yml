@@ -29,9 +29,10 @@ linters:
             - '$all'
             - '!${base-path}/mygoview/**'
             - '!${base-path}/cmd/gomolview/**'
+            - '!${base-path}/internal/icons/**'
           deny:
             - pkg: 'github.com/egoist/mygo'
-              desc: 'only mygoview and cmd/gomolview may depend on MyGo'
+              desc: 'only mygoview, cmd/gomolview, and internal/icons may depend on MyGo'
 
         no-native-code:
           list-mode: original
