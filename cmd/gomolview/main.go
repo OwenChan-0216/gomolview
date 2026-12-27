@@ -78,7 +78,7 @@ func runWithWriter(args []string, stdout io.Writer) error {
 	}
 
 	ctx := context.Background()
-	structure, err := loadStructureWithFormat(ctx, opts.input, opts.format)
+	structure, trajDoc, err := loadInputWithFormat(ctx, opts.input, opts.format)
 	if err != nil {
 		return err
 	}
@@ -149,7 +149,7 @@ func runWithWriter(args []string, stdout io.Writer) error {
 	}
 
 	if opts.window {
-		return runWindow(session, filepath.Base(opts.input), opts.width, opts.height, float32(opts.scale), opts.controls)
+		return runWindow(session, filepath.Base(opts.input), opts.width, opts.height, float32(opts.scale), opts.controls, trajDoc)
 	}
 	if opts.output == "" {
 		return nil
@@ -174,7 +174,7 @@ func runWithWriter(args []string, stdout io.Writer) error {
 func newCLIFlagSet(opts *cliOptions, repName *string) *flag.FlagSet {
 	flags := flag.NewFlagSet("gomolview", flag.ContinueOnError)
 	flags.StringVar(&opts.input, "input", "", "input structure file (optionally .gz)")
-	flags.StringVar(&opts.format, "format", "auto", "structure format: auto, xyz, extxyz, cif, cif2, mmcif, poscar, gro, gen, mol, sdf, mol2, pdb, gjf, orca, cp2k, qe, qeout, lammps-dump, xsf")
+	flags.StringVar(&opts.format, "format", "auto", "structure format: auto, jsonl, xyz, extxyz, cif, cif2, mmcif, poscar, gro, gen, mol, sdf, mol2, pdb, gjf, orca, cp2k, qe, qeout, lammps-dump, xsf")
 	flags.StringVar(&opts.output, "out", "", "output PNG path")
 	flags.IntVar(&opts.width, "width", 1280, "output width in physical pixels")
 	flags.IntVar(&opts.height, "height", 720, "output height in physical pixels")
@@ -198,14 +198,18 @@ func writeUsage(w io.Writer) {
 Usage:
   gomolview -input <structure> (-out <image.png> | -window | -summary | -json | -measure id1,id2) [options]
 
-Supported input formats: XYZ, ExtXYZ, CIF, CIF2, mmCIF, POSCAR/CONTCAR, GRO, GEN, MOL, SDF, MOL2, PDB, GJF, ORCA, CP2K, QE pw.in/pw.out, LAMMPS dump, and XSF (optionally .gz).
-Use -format to override format detection for ambiguous filenames such as .inp.
+Supported input formats: JSONL trajectories (gomolview.trajectory/v1, .jsonl), XYZ, ExtXYZ, CIF, CIF2, mmCIF, POSCAR/CONTCAR, GRO, GEN, MOL, SDF, MOL2, PDB, GJF, ORCA, CP2K, QE pw.in/pw.out, LAMMPS dump, and XSF (optionally .gz).
+JSONL files open at frame 0 and add a timeline and vibration panel below the viewport in -window mode;
+-summary and -measure on JSONL inspect frame 0.
+Use -format jsonl (or other format name) to override format detection for ambiguous filenames.
 Double-clicking the executable runs without arguments and exits after printing this help;
 run from a terminal or shortcut with arguments, or pass -window to open the viewer window.
 
 Examples:
   gomolview -input water.xyz -out water.png
   gomolview -input crystal.cif -window
+  gomolview -input water_optimization.jsonl -window
+  gomolview -input water_optimization.jsonl -summary
   gomolview -input water.xyz -summary
 
 Options:

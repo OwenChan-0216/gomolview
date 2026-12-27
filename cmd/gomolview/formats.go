@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/OwenChan-0216/gomolview/chem"
+	"github.com/OwenChan-0216/gomolview/trajectory"
 )
 
 const formatSniffBytes = 64 * 1024
@@ -20,9 +21,18 @@ func loadStructure(ctx context.Context, path string) (*chem.Structure, error) {
 }
 
 func loadStructureWithFormat(ctx context.Context, path, format string) (*chem.Structure, error) {
+	structure, _, err := loadInputWithFormat(ctx, path, format)
+	return structure, err
+}
+
+// loadInputWithFormat loads a structure file or, for the jsonl format, a
+// trajectory document. For trajectories it returns the document's frame 0
+// structure together with the document so the window can keep navigating all
+// frames; for single-structure formats the document result is nil.
+func loadInputWithFormat(ctx context.Context, path, format string) (*chem.Structure, *trajectory.Document, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("open structure: %w", err)
+		return nil, nil, fmt.Errorf("open structure: %w", err)
 	}
 	defer func() { _ = file.Close() }()
 
@@ -30,7 +40,7 @@ func loadStructureWithFormat(ctx context.Context, path, format string) (*chem.St
 	if strings.HasSuffix(strings.ToLower(path), ".gz") {
 		gz, err := gzip.NewReader(file)
 		if err != nil {
-			return nil, fmt.Errorf("open gzip stream: %w", err)
+			return nil, nil, fmt.Errorf("open gzip stream: %w", err)
 		}
 		defer func() { _ = gz.Close() }()
 		reader = gz
@@ -43,8 +53,28 @@ func loadStructureWithFormat(ctx context.Context, path, format string) (*chem.St
 	base := filepath.Base(innerName)
 	kind, err := selectStructureFormat(format, ext, base, sniff)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	if kind == "jsonl" {
+		doc, err := trajectory.Parse(ctx, buffered, trajectory.ParseOptions{})
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse trajectory as jsonl: %w", err)
+		}
+		if len(doc.Frames) == 0 {
+			return nil, nil, fmt.Errorf("parse trajectory as jsonl: document has no frames")
+		}
+		structure, err := doc.Structure(0)
+		if err != nil {
+			return nil, nil, fmt.Errorf("trajectory frame 0 structure: %w", err)
+		}
+		bonds, err := chem.InferBonds(ctx, structure, chem.DefaultLimits(), chem.BondInferenceOptions{})
+		if err != nil {
+			return nil, nil, fmt.Errorf("infer trajectory bonds: %w", err)
+		}
+		structure.Bonds = bonds
+		return structure, doc, nil
+	}
+
 	limits := chem.DefaultLimits()
 	var structure *chem.Structure
 	switch kind {
@@ -91,26 +121,26 @@ func loadStructureWithFormat(ctx context.Context, path, format string) (*chem.St
 	case "xsf":
 		structure, err = chem.ParseXSF(ctx, buffered, limits)
 	default:
-		return nil, fmt.Errorf("unsupported structure format %q", kind)
+		return nil, nil, fmt.Errorf("unsupported structure format %q", kind)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("parse structure as %s: %w", kind, err)
+		return nil, nil, fmt.Errorf("parse structure as %s: %w", kind, err)
 	}
 
 	if kind == "pdb" || kind == "mmcif" {
 		structure, err = chem.SelectMainConformer(structure)
 		if err != nil {
-			return nil, fmt.Errorf("select main conformer: %w", err)
+			return nil, nil, fmt.Errorf("select main conformer: %w", err)
 		}
 	}
 	if shouldInferBonds(kind) {
 		structure.Bonds, err = chem.InferBonds(ctx, structure, limits, chem.BondInferenceOptions{})
 		if err != nil {
-			return nil, fmt.Errorf("infer bonds: %w", err)
+			return nil, nil, fmt.Errorf("infer bonds: %w", err)
 		}
 	}
 	structure.Epoch = 1
-	return structure, nil
+	return structure, nil, nil
 }
 
 func selectStructureFormat(explicit, ext, base string, sniff []byte) (string, error) {
@@ -122,7 +152,9 @@ func selectStructureFormat(explicit, ext, base string, sniff []byte) (string, er
 	if hasCIF2Magic(text) {
 		return "cif2", nil
 	}
-	switch ext {
+	switch strings.ToLower(ext) {
+	case ".jsonl":
+		return "jsonl", nil
 	case ".xyz":
 		return "xyz", nil
 	case ".extxyz":
@@ -198,6 +230,7 @@ func normalizeFormatName(name string) (string, error) {
 		"qeout": "qeout", "pw.out": "qeout",
 		"lammps-dump": "lammps-dump", "dump": "lammps-dump", "lammpstrj": "lammps-dump",
 		"xsf": "xsf", "xyz": "xyz", "extxyz": "extxyz", "cif": "cif", "cif2": "cif2",
+		"jsonl": "jsonl",
 	}
 	kind, ok := aliases[normalized]
 	if !ok {

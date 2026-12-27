@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -93,7 +94,7 @@ func TestShellLayoutCompositionResizeAndToggle(t *testing.T) {
 	session, component, controls := newShellFixture(t)
 	var els shellElements
 	tt := ui.NewTester(func() {
-		els = shellView(session, component, controls, "water.xyz", true)
+		els = shellView(session, component, controls, "water.xyz", true, nil)
 	}, 1200, 800)
 	defer tt.Close()
 
@@ -153,7 +154,7 @@ func TestShellLayoutInitiallyHiddenAndFitCamera(t *testing.T) {
 	session, component, controls := newShellFixture(t)
 	var els shellElements
 	tt := ui.NewTester(func() {
-		els = shellView(session, component, controls, "water.xyz", false)
+		els = shellView(session, component, controls, "water.xyz", false, nil)
 	}, 900, 600)
 	defer tt.Close()
 
@@ -202,6 +203,7 @@ func TestShellLayoutInitiallyHiddenAndFitCamera(t *testing.T) {
 	if err := tt.Click("Fit Camera"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 	afterFit := session.Snapshot().Camera
 	dirAfterFit := normDir(afterFit.Target, afterFit.Eye)
@@ -217,6 +219,7 @@ func TestShellLayoutInitiallyHiddenAndFitCamera(t *testing.T) {
 	if err := tt.Click("Reset view"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 	afterReset := session.Snapshot().Camera
 	if afterReset == afterFit {

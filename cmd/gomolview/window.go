@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/OwenChan-0216/gomolview/mygoview"
+	"github.com/OwenChan-0216/gomolview/trajectory"
 	"github.com/OwenChan-0216/gomolview/viewer"
 )
 
@@ -19,10 +20,11 @@ const (
 type shellElements struct {
 	sidebar       ui.Element
 	viewport      ui.Element
+	timeline      *ui.Element
 	controlsPanel *ui.Element
 }
 
-func runWindow(session *viewer.Session, title string, width, height int, scale float32, showControls bool) error {
+func runWindow(session *viewer.Session, title string, width, height int, scale float32, showControls bool, doc *trajectory.Document) error {
 	component, err := mygoview.New(mygoview.Options{
 		Session:  session,
 		Renderer: viewer.NewRenderer(),
@@ -45,12 +47,25 @@ func runWindow(session *viewer.Session, title string, width, height int, scale f
 		return fmt.Errorf("create viewer controls: %w", err)
 	}
 
+	var timeline *mygoview.TimelineControls
+	if doc != nil {
+		timeline, err = mygoview.NewTimelineControls(mygoview.TimelineOptions{
+			Document:  doc,
+			Session:   session,
+			Component: component,
+		})
+		if err != nil {
+			return fmt.Errorf("create timeline controls: %w", err)
+		}
+		defer timeline.Close()
+	}
+
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
 			Title:   "GoMolView - " + title,
 			Width:   width,
 			Height:  height,
-			Content: ui.View(func() { shellView(session, component, controls, title, showControls) }),
+			Content: ui.View(func() { shellView(session, component, controls, title, showControls, timeline) }),
 		})
 	})
 	if err := mygo.App.Run(); err != nil {
@@ -59,7 +74,7 @@ func runWindow(session *viewer.Session, title string, width, height int, scale f
 	return nil
 }
 
-func shellView(_ *viewer.Session, component *mygoview.Component, controls *mygoview.Controls, title string, showControls bool) shellElements {
+func shellView(_ *viewer.Session, component *mygoview.Component, controls *mygoview.Controls, title string, showControls bool, timeline *mygoview.TimelineControls) shellElements {
 	showPanel := ui.NewSignal(showControls)
 
 	out := shellElements{controlsPanel: new(ui.Element)}
@@ -76,10 +91,14 @@ func shellView(_ *viewer.Session, component *mygoview.Component, controls *mygov
 			ui.Text("Drag: orbit\nShift+drag: pan\nScroll: zoom").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 		})
 
-		out.viewport = ui.Box().Style(
-			s.Grow(1), s.Basis(0), s.Height(s.Fill), s.MinWidth(0),
+		out.viewport = ui.Column().Style(
+			s.Grow(1), s.Basis(0), s.Height(s.Fill), s.MinWidth(0), s.Gap(0),
 		).Children(func() {
-			component.View()
+			component.View().Style(s.Grow(1), s.Basis(0), s.Width(s.Fill), s.MinHeight(0))
+			if timeline != nil {
+				el := timeline.View().Style(s.Width(s.Fill), s.Shrink(0))
+				out.timeline = &el
+			}
 		})
 
 		ui.Show(showPanel, func() {

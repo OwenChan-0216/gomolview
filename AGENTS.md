@@ -5,9 +5,10 @@ GoMolView is a pure Go molecular, crystal, and polymer viewer. Release builds mu
 ## Architecture
 
 - `chem`: domain model and bounded parsers; no viewer, rendering, or UI dependencies.
-- `viewer`: UI-independent session, camera, selection, picking, and synchronous rendering.
+- `trajectory`: versioned JSONL exchange and multi-ExtXYZ export; no QC log, viewer, rendering, or UI dependencies.
+- `viewer`: UI-independent session, camera, selection, picking, trajectory frames, vibration overlays, and synchronous rendering.
 - `internal/scene`, `internal/raster`: replaceable implementation details, not stable public APIs.
-- `mygoview`: MyGo component adapter. `cmd/gomolview` may also use MyGo for window lifecycle.
+- `mygoview`: MyGo component adapter with optional Controls and TimelineControls. `cmd/gomolview` may also use MyGo for window lifecycle.
 - Import restrictions, forbidden APIs, formatting, and Go checks are defined in `.golangci.yml` and must stay green.
 
 ## Guidance and delivery workflow
