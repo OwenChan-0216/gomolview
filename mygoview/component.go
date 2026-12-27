@@ -6,11 +6,13 @@ import (
 	"image"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/OwenChan-0216/gomolview/internal/icons"
 	"github.com/OwenChan-0216/gomolview/viewer"
 )
 
@@ -67,11 +69,12 @@ type Options struct {
 // once; each mount has its own single render worker and bounded buffers.
 // Bitmap.Update and all MyGo element operations run on the main thread.
 type Component struct {
-	mu      sync.Mutex
-	opts    Options
-	mounts  map[*presenter]struct{}
-	closed  bool
-	changes ui.Signal[uint64]
+	mu       sync.Mutex
+	opts     Options
+	mounts   map[*presenter]struct{}
+	mountSeq uint64
+	closed   bool
+	changes  ui.Signal[uint64]
 }
 
 // New creates a Component from opts. The caller owns Session and Renderer.
@@ -99,11 +102,14 @@ func New(opts Options) (*Component, error) {
 // View builds a native ui.Bitmap-backed element in the current MyGo view
 // context and mounts a presenter for it. The element is the minimal embedded
 // viewport: it renders only the chemical scene plus two small in-viewport
-// overlays — a Reset view button in the top-right corner and a measurement
-// summary (distance, angle, or dihedral of the most recent 2, 3, or 4 selected
-// atoms) in the bottom-left. Application chrome such as representation
-// buttons, supercell controls, sidebars, and structure summaries belongs to
-// Controls or the host shell and is not added here.
+// overlays — an icon-only Reset view button (with accessible name and tooltip
+// "Reset view") in the top-right corner and a measurement summary (distance,
+// angle, or dihedral of the most recent 2, 3, or 4 selected atoms) in the
+// bottom-left. Reset view hard-resets the camera to its default orientation and
+// fitted zoom while keeping structure, representation, and selection.
+// Application chrome such as representation buttons, supercell controls,
+// sidebars, and structure summaries belongs to Controls or the host shell and
+// is not added here.
 //
 // Mouse wheel zooms, primary-button drag orbits, Shift+drag or arrow keys pan,
 // a plain click replaces the atom selection, and Ctrl+click toggles it.
@@ -130,6 +136,8 @@ func (c *Component) View() ui.Element {
 		return viewport{w: s.Width, h: s.Height, dpr: scaleReader.Get() * p.ctxUI.Zoom()}
 	}, func(v, _ viewport) {
 		p.vp = v
+		vp := v
+		p.vpDIP.Store(&vp)
 		p.requestFrame()
 	})
 
@@ -153,20 +161,22 @@ func (c *Component) View() ui.Element {
 }
 
 func (p *presenter) overlayChildren() {
-	ui.Button("Reset view").Key("reset-view").Style(
+	ui.Button("").Label("Reset view").Tooltip("Reset view").Key("reset-view").Style(
 		style.Position(style.Absolute),
 		style.Top(8),
 		style.Right(8),
-		style.Padding(3, 8),
-		style.FontSize(12),
+		style.Width(28),
+		style.Height(28),
+		style.Padding(4),
+		style.Radius(6),
+		style.Background(style.RGBA(0, 0, 0, 0.62)),
+		style.BorderColor(style.RGBA(255, 255, 255, 0.24)),
+		style.TextColor(style.RGB(235, 238, 245)),
+		style.Hover(style.Background(style.RGBA(0, 0, 0, 0.82))),
 	).OnClick(func() {
-		p.interacting = false
-		if p.idleCancel != nil {
-			p.idleCancel()
-			p.idleCancel = nil
-		}
-		p.session.FitCamera()
-		p.owner.Invalidate()
+		p.resetView()
+	}).Children(func() {
+		ui.Icon(icons.RotateCcw).Style(style.Width(16), style.Height(16))
 	})
 
 	ui.Show(func() bool { return p.measurementText() != "" }, func() {
@@ -184,6 +194,48 @@ func (p *presenter) overlayChildren() {
 			)
 		})
 	})
+}
+
+func (p *presenter) resetView() {
+	p.interacting = false
+	if p.idleCancel != nil {
+		p.idleCancel()
+		p.idleCancel = nil
+	}
+	p.session.FitCamera()
+	p.owner.Invalidate()
+}
+
+// viewportDIP returns the DIP width and height of a mounted viewport for
+// camera fitting. When multiple mounts exist it deterministically chooses the
+// live mount with the lowest mount ID among those reporting positive finite
+// dimensions (a remounted view gets a fresh higher ID), and returns (0, 0)
+// when no mount is usable. Sizes are published through an atomic pointer from the main-thread
+// layout watch, so this helper is free of data races on p.vp.
+func (c *Component) viewportDIP() (float32, float32) {
+	c.mu.Lock()
+	mounts := make([]*presenter, 0, len(c.mounts))
+	for p := range c.mounts {
+		mounts = append(mounts, p)
+	}
+	c.mu.Unlock()
+
+	var best *presenter
+	var bestVP *viewport
+	for _, p := range mounts {
+		vp := p.vpDIP.Load()
+		if vp == nil || !(vp.w > 0) || !(vp.h > 0) ||
+			math.IsInf(float64(vp.w), 0) || math.IsInf(float64(vp.h), 0) {
+			continue
+		}
+		if best == nil || p.mountID < best.mountID {
+			best, bestVP = p, vp
+		}
+	}
+	if best == nil {
+		return 0, 0
+	}
+	return bestVP.w, bestVP.h
 }
 
 // Invalidate schedules a new render on the main thread for every mounted
@@ -244,8 +296,10 @@ func (c *Component) newPresenter() *presenter {
 	ctxUI := ui.Current()
 	baseCtx, baseCancel := context.WithCancel(context.Background())
 	measurer, _ := any(c.opts.Session).(geometryMeasurer)
+	c.mountSeq++
 	p := &presenter{
 		owner:      c,
+		mountID:    c.mountSeq,
 		ctxUI:      ctxUI,
 		session:    c.opts.Session,
 		renderer:   c.opts.Renderer,
@@ -291,6 +345,8 @@ type renderJob struct {
 
 type presenter struct {
 	owner      *Component
+	mountID    uint64
+	vpDIP      atomic.Pointer[viewport]
 	ctxUI      *ui.Context
 	el         ui.Element
 	session    *viewer.Session

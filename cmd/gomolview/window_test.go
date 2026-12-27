@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/OwenChan-0216/gomolview/chem"
 	"github.com/OwenChan-0216/gomolview/mygoview"
 	"github.com/OwenChan-0216/gomolview/viewer"
 )
@@ -102,6 +103,26 @@ func TestShellLayoutCompositionResizeAndToggle(t *testing.T) {
 	if !tt.Checked("Show controls") || !tt.HasText("water.xyz") {
 		t.Fatal("expected checked Show controls and visible structure title")
 	}
+	if !tt.HasText("Drag: orbit") {
+		t.Fatal("sidebar lost operation help text")
+	}
+	// Duplicate left-side summary and Fit camera are gone: each lives once in
+	// the right-hand Controls, and Reset view is an icon button in the viewport.
+	if got := countButtonNamed(tt, "Fit Camera"); got != 1 {
+		t.Fatalf("Fit Camera button count = %d, want 1", got)
+	}
+	if got := countButtonNamed(tt, "Fit camera"); got != 0 {
+		t.Fatalf("duplicate lowercase Fit camera button count = %d, want 0", got)
+	}
+	if got := countButtonNamed(tt, "Reset view"); got != 1 {
+		t.Fatalf("Reset view icon button count = %d, want 1", got)
+	}
+	if tt.HasExactText("Structure") || tt.HasText("Atoms:") || tt.HasText("Bonds:") || tt.HasText("Periodic:") {
+		t.Fatalf("left sidebar still shows duplicate structure summary: %v", tt.Texts())
+	}
+	if got := countTextsContaining(tt, "Structure:"); got != 1 {
+		t.Fatalf("structure summary occurrence count = %d, want 1 in Controls (%v)", got, tt.Texts())
+	}
 
 	tt.Resize(960, 600)
 	assertRectNear(t, "resized sidebar", els.sidebar.Bounds(), 0, 0, sidebarWidth, 600)
@@ -140,19 +161,101 @@ func TestShellLayoutInitiallyHiddenAndFitCamera(t *testing.T) {
 		t.Fatal("Show controls checkbox should be unchecked initially")
 	}
 	assertRectNear(t, "viewport without controls", els.viewport.Bounds(), sidebarWidth, 0, 900-sidebarWidth, 600)
+	if countButtonNamed(tt, "Fit Camera") != 0 || countButtonNamed(tt, "Fit camera") != 0 {
+		t.Fatal("hidden controls panel should expose no Fit button")
+	}
+	if countButtonNamed(tt, "Reset view") != 1 || countTextsContaining(tt, "Structure:") != 0 {
+		t.Fatal("hidden shell should have only viewport Reset button and no structure summary")
+	}
 
-	before := session.Snapshot().Camera
-	changed := before
-	changed.Target[0] += 3
-	changed.Eye[0] += 3
-	session.SetCamera(changed)
-
-	if err := tt.Click("Fit camera"); err != nil {
+	if err := tt.Click("Show controls"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	after := session.Snapshot().Camera
-	if after == changed || after.Target != before.Target {
-		t.Errorf("Fit camera button did not fit session camera: before=%+v changed=%+v after=%+v", before, changed, after)
+	if countButtonNamed(tt, "Fit Camera") != 1 || countButtonNamed(tt, "Fit camera") != 0 {
+		t.Fatalf("shown shell Fit buttons mismatch: Fit Camera=%d Fit camera=%d", countButtonNamed(tt, "Fit Camera"), countButtonNamed(tt, "Fit camera"))
 	}
+	if countTextsContaining(tt, "Structure:") != 1 {
+		t.Fatalf("structure summary count after showing controls = %d, want 1", countTextsContaining(tt, "Structure:"))
+	}
+
+	atomID := session.Structure().Atoms[0].ID
+	if err := session.SelectAtoms(viewer.SelectionReplace, []chem.AtomOccurrence{{BaseCellAtom: atomID}}); err != nil {
+		t.Fatal(err)
+	}
+	// Non-default orientation looking diagonally at an off-origin target.
+	changed := viewer.Camera{
+		Projection:  viewer.ProjectionOrthographic,
+		Eye:         viewer.Vec3{16, 11, 19},
+		Target:      viewer.Vec3{3, 2, 1},
+		Up:          viewer.Vec3{0.2, 1, 0.1},
+		OrthoHeight: 40,
+		Near:        1,
+		Far:         100,
+	}
+	session.SetCamera(changed)
+	dirBefore := normDir(changed.Target, changed.Eye)
+	if math.Abs(float64(dirBefore[2])) > 0.99 {
+		t.Fatalf("test camera should start off default axis: dir=%v", dirBefore)
+	}
+
+	if err := tt.Click("Fit Camera"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	afterFit := session.Snapshot().Camera
+	dirAfterFit := normDir(afterFit.Target, afterFit.Eye)
+	if afterFit == changed || math.Abs(float64(dirAfterFit[2])) > 0.99 {
+		t.Fatalf("Fit Camera hard-reset or failed to move camera: before=%+v after=%+v", changed, afterFit)
+	}
+	for i := 0; i < 3; i++ {
+		if math.Abs(float64(dirAfterFit[i]-dirBefore[i])) > 1e-5 {
+			t.Fatalf("Fit Camera changed viewing direction: before=%v after=%v", dirBefore, dirAfterFit)
+		}
+	}
+
+	if err := tt.Click("Reset view"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	afterReset := session.Snapshot().Camera
+	if afterReset == afterFit {
+		t.Fatal("Reset view matched current-direction Fit camera")
+	}
+	if afterReset.Target != (viewer.Vec3{}) || afterReset.Up != (viewer.Vec3{0, 1, 0}) {
+		t.Fatalf("Reset view did not restore origin target and default up: %+v", afterReset)
+	}
+	dirAfterReset := normDir(afterReset.Target, afterReset.Eye)
+	if math.Abs(float64(dirAfterReset[0])) > 1e-6 || math.Abs(float64(dirAfterReset[1])) > 1e-6 || math.Abs(float64(dirAfterReset[2]+1)) > 1e-6 {
+		t.Fatalf("Reset view direction = %v, want default (0,0,-1)", dirAfterReset)
+	}
+	if len(session.Snapshot().Selection.Atoms) != 1 {
+		t.Fatal("Reset view lost selection")
+	}
+}
+
+func countButtonNamed(tt *ui.Tester, name string) int {
+	n := 0
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == name {
+			n++
+		}
+	}
+	return n
+}
+
+func countTextsContaining(tt *ui.Tester, sub string) int {
+	n := 0
+	for _, txt := range tt.Texts() {
+		if strings.Contains(txt, sub) {
+			n++
+		}
+	}
+	return n
+}
+
+func normDir(target, eye viewer.Vec3) [3]float64 {
+	v := [3]float64{float64(target[0] - eye[0]), float64(target[1] - eye[1]), float64(target[2] - eye[2])}
+	l := math.Sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2])
+	return [3]float64{v[0] / l, v[1] / l, v[2] / l}
 }

@@ -82,9 +82,11 @@ func compileScene(structure *chem.Structure, style Style, selection Selection, p
 	})
 }
 
-// FitCamera fits the orthographic camera to the currently compiled scene
-// without rebuilding geometry. It is useful after changing representation or
-// supercell parameters when the caller wants to restore a full-structure view.
+// FitCamera hard-resets the camera to the default view of the currently
+// compiled scene without rebuilding geometry: default axial orientation, scene
+// origin centering, and default fitted zoom. Representation and selection are
+// preserved. To fit the scene while keeping the current viewing direction, use
+// FitCameraToViewport instead.
 func (s *Session) FitCamera() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

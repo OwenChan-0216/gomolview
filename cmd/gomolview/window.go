@@ -59,9 +59,8 @@ func runWindow(session *viewer.Session, title string, width, height int, scale f
 	return nil
 }
 
-func shellView(session *viewer.Session, component *mygoview.Component, controls *mygoview.Controls, title string, showControls bool) shellElements {
+func shellView(_ *viewer.Session, component *mygoview.Component, controls *mygoview.Controls, title string, showControls bool) shellElements {
 	showPanel := ui.NewSignal(showControls)
-	summary := session.Summary()
 
 	out := shellElements{controlsPanel: new(ui.Element)}
 	ui.Row().Style(
@@ -73,15 +72,6 @@ func shellView(session *viewer.Session, component *mygoview.Component, controls 
 		).Children(func() {
 			ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Semibold))
 			ui.Divider()
-			ui.Text("Structure").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
-			ui.Textf("Atoms: %d", summary.Atoms).Style(s.FontSize(12))
-			ui.Textf("Bonds: %d", summary.Bonds).Style(s.FontSize(12))
-			ui.Textf("Periodic: %t", summary.Periodic).Style(s.FontSize(12))
-			ui.Divider()
-			ui.Button("Fit camera").Style(s.AlignSelf(s.Stretch)).OnClick(func() {
-				session.FitCamera()
-				component.Invalidate()
-			})
 			ui.Checkbox(showPanel, "Show controls")
 			ui.Text("Drag: orbit\nShift+drag: pan\nScroll: zoom").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 		})

@@ -150,7 +150,7 @@ func (c *Controls) setRepresentation(rep viewer.Representation) {
 		return
 	}
 	c.errText.Set("")
-	c.session.FitCamera()
+	c.fitViewportCamera()
 	c.component.Invalidate()
 	c.bumpVersion()
 }
@@ -166,13 +166,23 @@ func (c *Controls) stepSupercell(delta int) {
 	}
 	c.supercell.Set(n)
 	c.errText.Set("")
-	c.session.FitCamera()
+	c.fitViewportCamera()
 	c.component.Invalidate()
 	c.bumpVersion()
 }
 
+// fitViewportCamera fits the session camera to the Component's viewport DIP
+// dimensions while preserving the current viewing direction. Handlers run on
+// the main thread; when Component is not mounted (or its viewport has no
+// positive size yet), viewportDIP returns (0, 0) and the fit uses a 1:1 aspect
+// ratio.
+func (c *Controls) fitViewportCamera() {
+	w, h := c.component.viewportDIP()
+	c.session.FitCameraToViewport(w, h)
+}
+
 func (c *Controls) fitCamera() {
-	c.session.FitCamera()
+	c.fitViewportCamera()
 	c.component.Invalidate()
 	c.bumpVersion()
 }

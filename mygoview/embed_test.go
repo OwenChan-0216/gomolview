@@ -135,11 +135,19 @@ func TestEmbedResetViewButtonAndDPR(t *testing.T) {
 	p := onlyPresenter(t, c)
 	settleLatest(t, tt, p)
 
-	zoomed := zoomCamera(s.Snapshot().Camera, -200)
-	s.SetCamera(zoomed)
+	// Move away from the default view in orientation, pan, and zoom, and keep
+	// a selection that hard reset must preserve.
+	s.SetSelection(viewer.Selection{
+		Atoms:     []chem.AtomOccurrence{{BaseCellAtom: 2}},
+		Active:    chem.AtomOccurrence{BaseCellAtom: 2},
+		HasActive: true,
+	})
+	zoomed := panCamera(zoomCamera(s.Snapshot().Camera, -200), 25, -15, 240)
+	orbited := orbitCamera(zoomed, 120, 45)
+	s.SetCamera(orbited)
 	settleLatest(t, tt, p)
 	if s.Snapshot().Camera == fitted {
-		t.Fatal("expected zoom to move camera away from fitted camera")
+		t.Fatal("expected camera mutation to move camera away from default camera")
 	}
 
 	tt.SetScale(2)
@@ -152,6 +160,9 @@ func TestEmbedResetViewButtonAndDPR(t *testing.T) {
 	btnRect, ok := tt.Find("Reset view")
 	if !ok {
 		t.Fatalf("Reset view button not found in %v", tt.Texts())
+	}
+	if btnRect.W > 40 || btnRect.H > 40 || math.Abs(float64(btnRect.W-btnRect.H)) > 1 {
+		t.Fatalf("Reset view button bounds = %+v, want compact square icon-only button", btnRect)
 	}
 	elRect := el.Bounds()
 	if btnRect.X < elRect.X+elRect.W-btnRect.W-24 || btnRect.X+btnRect.W > elRect.X+elRect.W {
@@ -172,8 +183,9 @@ func TestEmbedResetViewButtonAndDPR(t *testing.T) {
 	tt.Frame()
 
 	if got := s.Snapshot().Camera; got != fitted {
-		t.Fatalf("Reset view camera = %+v, want fitted %+v", got, fitted)
+		t.Fatalf("Reset view camera = %+v, want hard-reset default %+v", got, fitted)
 	}
+	wantSelection(t, s, chem.AtomOccurrence{BaseCellAtom: 2})
 	if pick.callCount() != 0 || clicks != 0 {
 		t.Fatalf("Reset view click reached canvas: pick calls=%d OnClick=%d, want 0 each", pick.callCount(), clicks)
 	}
@@ -451,6 +463,10 @@ func TestEmbedMinimalBoundary(t *testing.T) {
 	if bw, bh := onlyPresenter(t, c).bitmap.Size(); bw != 480 || bh != 320 {
 		t.Fatalf("bitmap physical size = %dx%d, want 480x320", bw, bh)
 	}
+	btnInfo, ok := tt.AccessByRole(ui.RoleButton, "Reset view")
+	if !ok || btnInfo.Bounds.W > 40 {
+		t.Fatalf("Reset view icon button info = %+v, ok=%v", btnInfo, ok)
+	}
 	if len(tt.Untracked()) != 0 || len(tt.StaticEffects()) != 0 {
 		t.Fatalf("untracked=%v staticEffects=%v", tt.Untracked(), tt.StaticEffects())
 	}
@@ -466,6 +482,105 @@ func TestEmbedMinimalBoundary(t *testing.T) {
 	if !ttShell.HasText("Ball and Stick") || !ttShell.HasText("Supercell:") {
 		t.Fatalf("explicitly mounted Controls panel did not render shell controls: %v", ttShell.Texts())
 	}
+}
+
+func TestEmbedResetPreservesRepresentationAndFitsDefaultDirection(t *testing.T) {
+	s, _ := newEmbedFixtureSession(t, 5)
+	f := newFakeRenderer(false, true)
+	c, err := New(Options{Session: s, Renderer: f})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	tt := ui.NewTester(func() { c.View().Style(style.Width(400), style.Height(200)) }, 500, 300)
+	defer tt.Close()
+	p := onlyPresenter(t, c)
+	settleLatest(t, tt, p)
+
+	s.SetStyle(viewer.Style{Representation: viewer.RepresentationSpaceFilling, AtomRadiusScale: 1, BondRadius: 0.2})
+	s.SetSelection(viewer.Selection{
+		Atoms:     []chem.AtomOccurrence{{BaseCellAtom: 1}},
+		Active:    chem.AtomOccurrence{BaseCellAtom: 1},
+		HasActive: true,
+	})
+	// Expected default hard reset for the current scene.
+	s.FitCamera()
+	wantReset := s.Snapshot().Camera
+
+	custom := wantReset
+	custom.Eye = viewer.Vec3{15, 9, 18}
+	custom.Target = viewer.Vec3{3, -2, 1}
+	custom.OrthoHeight = 60
+	s.SetCamera(custom)
+	settleLatest(t, tt, p)
+
+	if err := tt.Click("Reset view"); err != nil {
+		t.Fatal(err)
+	}
+	settleLatest(t, tt, p)
+	snap := s.Snapshot()
+	if snap.Camera != wantReset {
+		t.Fatalf("Reset camera = %+v, want hard-reset %+v", snap.Camera, wantReset)
+	}
+	if snap.Style.Representation != viewer.RepresentationSpaceFilling || len(snap.Selection.Atoms) != 1 {
+		t.Fatalf("Reset changed style or selection: %+v", snap)
+	}
+}
+
+func TestComponentViewportDIPMultiMountPolicy(t *testing.T) {
+	s, _ := newEmbedFixtureSession(t, 3)
+	c, err := New(Options{Session: s, Renderer: newFakeRenderer(false, true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	if w, h := c.viewportDIP(); w != 0 || h != 0 {
+		t.Fatalf("unmounted viewportDIP = (%v, %v), want (0, 0)", w, h)
+	}
+
+	firstOn := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		ui.Show(firstOn, func() {
+			c.View().Style(style.Width(420), style.Height(180))
+		})
+		c.View().Style(style.Width(200), style.Height(320))
+	}, 700, 500)
+	defer tt.Close()
+
+	for _, p := range livePresenters(c) {
+		settleLatest(t, tt, p)
+	}
+	for range 2 {
+		tt.Frame()
+	}
+	if w, h := c.viewportDIP(); w != 420 || h != 180 {
+		t.Fatalf("two mounts viewportDIP = (%v, %v), want first-lowest mount ID (420, 180)", w, h)
+	}
+	if len(tt.Untracked()) != 0 || len(tt.StaticEffects()) != 0 {
+		t.Fatalf("untracked=%v staticEffects=%v", tt.Untracked(), tt.StaticEffects())
+	}
+
+	// Dropping the first mount falls back to the surviving second mount.
+	firstOn.Set(false)
+	tt.Frame()
+	if mountedCount(c) != 1 {
+		t.Fatalf("mounted presenters after hiding first = %d, want 1", mountedCount(c))
+	}
+	if w, h := c.viewportDIP(); w != 200 || h != 320 {
+		t.Fatalf("after unmounting first viewportDIP = (%v, %v), want (200, 320)", w, h)
+	}
+}
+
+func livePresenters(c *Component) []*presenter {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]*presenter, 0, len(c.mounts))
+	for p := range c.mounts {
+		out = append(out, p)
+	}
+	return out
 }
 
 func wantSelection(t *testing.T, s *viewer.Session, want ...chem.AtomOccurrence) {

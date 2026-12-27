@@ -3,6 +3,7 @@ package mygoview
 import (
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/egoist/mygo/style"
@@ -90,24 +91,46 @@ func TestNewControlsValidation(t *testing.T) {
 	}
 }
 
+func camDir(cam viewer.Camera) vec3 {
+	return toF64(cam.Target).sub(toF64(cam.Eye)).norm()
+}
+
+func vecClose(a, b vec3, tol float64) bool {
+	return a.sub(b).length() < tol
+}
+
 func TestControlsRepresentationAndFitCamera(t *testing.T) {
 	s := newControlsFixture(t, false, 3)
-	_, f, _, tt, p := mountControlsAndCanvas(t, s)
+	comp, f, _, tt, p := mountControlsAndCanvas(t, s)
 	if len(tt.Untracked()) != 0 || len(tt.StaticEffects()) != 0 {
 		t.Fatalf("initial untracked=%v staticEffects=%v", tt.Untracked(), tt.StaticEffects())
 	}
+	if w, h := comp.viewportDIP(); w != 420 || h != 180 {
+		t.Fatalf("mounted viewportDIP = (%v, %v), want (420, 180)", w, h)
+	}
 
-	// Zoom away from the fitted view and select an atom to verify both are handled.
+	// Orbit and zoom away from the default direction and select an atom to
+	// verify orientation and selection are preserved by viewport fitting.
 	initialCam := s.Snapshot().Camera
-	s.SetCamera(zoomCamera(s.Snapshot().Camera, 120))
-	camZoomed := s.Snapshot().Camera
+	camZoomed := orbitCamera(zoomCamera(initialCam, 120), 140, 60)
+	s.SetCamera(camZoomed)
 	if camZoomed == initialCam {
-		t.Fatal("zoom did not change camera")
+		t.Fatal("orbit+zoom did not change camera")
 	}
 	if err := s.SelectAtoms(viewer.SelectionReplace, []chem.AtomOccurrence{{BaseCellAtom: 1}}); err != nil {
 		t.Fatal(err)
 	}
 	s.SetCamera(camZoomed)
+
+	// DPR changes must not alter the DIP aspect used by Fit.
+	tt.SetScale(2)
+	settleLatest(t, tt, p)
+	if w, h := comp.viewportDIP(); w != 420 || h != 180 {
+		t.Fatalf("DPR 2 viewportDIP = (%v, %v), want DIP (420, 180)", w, h)
+	}
+	tt.SetScale(1)
+	settleLatest(t, tt, p)
+
 	callsBefore := f.count()
 	if err := tt.Click("CPK"); err != nil {
 		t.Fatal(err)
@@ -121,8 +144,15 @@ func TestControlsRepresentationAndFitCamera(t *testing.T) {
 	if !tt.HasText("Representation: CPK") {
 		t.Fatalf("missing CPK summary text in %q", tt.Texts())
 	}
-	if s.Snapshot().Camera.OrthoHeight <= initialCam.OrthoHeight {
-		t.Fatalf("CPK camera not fitted: OrthoHeight = %v, initial = %v", s.Snapshot().Camera.OrthoHeight, initialCam.OrthoHeight)
+	gotCPK := s.Snapshot().Camera
+	if !vecClose(camDir(gotCPK), camDir(camZoomed), 1e-5) {
+		t.Fatalf("CPK switch changed viewing direction: before=%v after=%v", camDir(camZoomed), camDir(gotCPK))
+	}
+	// The switch must have re-fitted to the new CPK scene in the viewport aspect.
+	s.SetCamera(camZoomed)
+	s.FitCameraToViewport(420, 180)
+	if want := s.Snapshot().Camera; want != gotCPK {
+		t.Fatalf("CPK camera = %+v, want viewport fit %+v", gotCPK, want)
 	}
 	if s.Snapshot().Selection.Active.BaseCellAtom != 1 {
 		t.Fatal("representation switch lost selection")
@@ -147,20 +177,52 @@ func TestControlsRepresentationAndFitCamera(t *testing.T) {
 		t.Fatalf("Ball and Stick click representation = %v", got)
 	}
 
-	// Fit Camera restores the exact fitted view while keeping selection.
-	s.SetCamera(zoomCamera(s.Snapshot().Camera, -160))
+	// Fit Camera fits the current direction to the viewport instead of
+	// restoring the default hard-reset direction, while keeping selection.
+	preFit := panCamera(orbitCamera(s.Snapshot().Camera, 55, -35), 40, -20, 180)
+	preFit = zoomCamera(preFit, -160)
+	s.SetCamera(preFit)
+	s.FitCameraToViewport(420, 180)
+	wantFit := s.Snapshot().Camera
+	s.SetCamera(preFit)
 	if err := tt.Click("Fit Camera"); err != nil {
 		t.Fatal(err)
 	}
 	settleLatest(t, tt, p)
-	if got := s.Snapshot().Camera; got != initialCam {
-		t.Fatalf("Fit Camera camera = %+v, want initial fitted camera %+v", got, initialCam)
+	if got := s.Snapshot().Camera; got != wantFit {
+		t.Fatalf("Fit Camera = %+v, want viewport fit %+v", got, wantFit)
+	}
+	if got := s.Snapshot().Camera; !vecClose(camDir(got), camDir(preFit), 1e-5) {
+		t.Fatalf("Fit Camera changed orientation: before=%v after=%v", camDir(preFit), camDir(got))
+	}
+	if math.Abs(float64(camDir(wantFit)[2])) >= 0.99 {
+		t.Fatalf("test setup expected non-default viewing direction, got %v", camDir(wantFit))
 	}
 	if got := s.Snapshot().Selection; len(got.Atoms) != 1 || got.Atoms[0].BaseCellAtom != 1 {
 		t.Fatalf("Fit Camera changed selection: %+v", got)
 	}
 	if len(tt.Untracked()) != 0 || len(tt.StaticEffects()) != 0 {
 		t.Fatalf("after clicks untracked=%v staticEffects=%v", tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestControlsFitCameraUnmountedComponentFallback(t *testing.T) {
+	s := newControlsFixture(t, false, 3)
+	c, err := New(Options{Session: s, Renderer: newFakeRenderer(false, true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctls, err := NewControls(ControlsOptions{Session: s, Component: c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := orbitCamera(s.Snapshot().Camera, 80, 25)
+	s.SetCamera(custom)
+	ctls.fitCamera()
+	got := s.Snapshot().Camera
+	if !vecClose(camDir(got), camDir(custom), 1e-5) || got.OrthoHeight <= 0 {
+		t.Fatalf("unmounted Fit Camera = %+v, want 1:1 fallback fit keeping direction of %+v", got, custom)
 	}
 }
 
@@ -171,7 +233,9 @@ func TestControlsSupercellAndErrors(t *testing.T) {
 		if err := s.SelectAtoms(viewer.SelectionReplace, []chem.AtomOccurrence{{BaseCellAtom: 2}}); err != nil {
 			t.Fatal(err)
 		}
-		camBefore := s.Snapshot().Camera
+		// Non-default orientation: supercell refit must keep it, not hard-reset.
+		camBefore := orbitCamera(s.Snapshot().Camera, 75, -30)
+		s.SetCamera(camBefore)
 		callsBefore := f.count()
 
 		if err := tt.Click("+"); err != nil {
@@ -185,13 +249,17 @@ func TestControlsSupercellAndErrors(t *testing.T) {
 		if !tt.HasText("Supercell: 2x2x2") {
 			t.Fatalf("missing 2x2x2 label in %q", tt.Texts())
 		}
-		if s.Snapshot().Camera == camBefore {
+		camAfterStep := s.Snapshot().Camera
+		if camAfterStep == camBefore {
 			t.Fatal("supercell increase did not fit camera")
 		}
-		camAfterStep := s.Snapshot().Camera
-		s.FitCamera()
-		if s.Snapshot().Camera != camAfterStep {
-			t.Fatal("supercell step camera was not already fitted")
+		if !vecClose(camDir(camAfterStep), camDir(camBefore), 1e-5) {
+			t.Fatalf("supercell step hard-reset direction: before=%v after=%v", camDir(camBefore), camDir(camAfterStep))
+		}
+		s.SetCamera(camBefore)
+		s.FitCameraToViewport(420, 180)
+		if want := s.Snapshot().Camera; want != camAfterStep {
+			t.Fatalf("supercell step camera = %+v, want viewport fit %+v", camAfterStep, want)
 		}
 		if got := s.Snapshot().Selection; len(got.Atoms) != 1 || got.Atoms[0].BaseCellAtom != 2 {
 			t.Fatalf("supercell change lost selection: %+v", got)
