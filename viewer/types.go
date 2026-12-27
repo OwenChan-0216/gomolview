@@ -55,6 +55,15 @@ type Style struct {
 }
 
 // Selection contains domain identities rather than snapshot-local slice indices.
+// Atoms preserves first-insertion order (input order for SelectAtoms and
+// SetSelection, deduplicated in first-seen order by SelectAtoms). It is not a
+// strict most-recent-last list: re-adding an already-selected atom with
+// SelectionAdd keeps its earlier slice position even though Active becomes
+// that atom. For geometry measurements on the trailing 2, 3, or 4 entries of
+// Atoms, MeasureAngle uses Atoms[len-2] as vertex and MeasureDihedral uses
+// Atoms[len-3] and Atoms[len-2] as the central bond; Active identifies the most
+// recently selected atom and may sit anywhere in Atoms. Use MeasurementKind to
+// map a selection size to the measurement it supports.
 type Selection struct {
 	Atoms     []chem.AtomOccurrence
 	Active    chem.AtomOccurrence
