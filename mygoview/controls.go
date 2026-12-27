@@ -70,19 +70,19 @@ func (c *Controls) View() ui.Element {
 	root := ui.Column().Style(style.Width(style.Fill), style.Gap(6), style.Padding(8))
 	root.Children(func() {
 		ui.Row().Style(style.Gap(4), style.Wrap(true)).Children(func() {
-			ui.Button("Ball and Stick").OnClick(func() {
+			ui.Button("Ball and Stick").Disabled(c.component.Animating).OnClick(func() {
 				c.setRepresentation(viewer.RepresentationBallAndStick)
 			})
-			ui.Button("Wireframe").OnClick(func() {
+			ui.Button("Wireframe").Disabled(c.component.Animating).OnClick(func() {
 				c.setRepresentation(viewer.RepresentationWireframe)
 			})
-			ui.Button("CPK").OnClick(func() {
+			ui.Button("CPK").Disabled(c.component.Animating).OnClick(func() {
 				c.setRepresentation(viewer.RepresentationSpaceFilling)
 			})
 		})
 		ui.Row().Style(style.Gap(6)).Children(func() {
 			ui.Button("-").Key("supercell-decrease").Disabled(func() bool {
-				return c.supercell.Get() <= 1
+				return c.component.Animating() || c.supercell.Get() <= 1
 			}).OnClick(func() {
 				c.stepSupercell(-1)
 			})
@@ -91,15 +91,15 @@ func (c *Controls) View() ui.Element {
 				s := c.session.Summary().Supercell
 				return fmt.Sprintf("Supercell: %dx%dx%d", s[0], s[1], s[2])
 			})
-			ui.Button("+").Key("supercell-increase").OnClick(func() {
+			ui.Button("+").Key("supercell-increase").Disabled(c.component.Animating).OnClick(func() {
 				c.stepSupercell(1)
 			})
 		})
 		ui.Row().Style(style.Gap(4), style.Wrap(true)).Children(func() {
-			ui.Button("Fit Camera").OnClick(func() {
+			ui.Button("Fit Camera").Disabled(c.component.Animating).OnClick(func() {
 				c.fitCamera()
 			})
-			ui.Button("Clear Selection").OnClick(func() {
+			ui.Button("Clear Selection").Disabled(c.component.Animating).OnClick(func() {
 				c.clearSelection()
 			})
 		})
@@ -142,6 +142,9 @@ func (c *Controls) bumpVersion() {
 }
 
 func (c *Controls) setRepresentation(rep viewer.Representation) {
+	if c.component.isAnimating() {
+		return
+	}
 	snap := c.session.Snapshot()
 	st := snap.Style
 	st.Representation = rep
@@ -151,11 +154,14 @@ func (c *Controls) setRepresentation(rep viewer.Representation) {
 	}
 	c.errText.Set("")
 	c.fitViewportCamera()
-	c.component.Invalidate()
+	c.afterFitChange()
 	c.bumpVersion()
 }
 
 func (c *Controls) stepSupercell(delta int) {
+	if c.component.isAnimating() {
+		return
+	}
 	n := min(max(c.supercell.Peek()+delta, 1), maxSupercellMultiplier)
 	if n == c.supercell.Peek() {
 		return
@@ -167,27 +173,39 @@ func (c *Controls) stepSupercell(delta int) {
 	c.supercell.Set(n)
 	c.errText.Set("")
 	c.fitViewportCamera()
-	c.component.Invalidate()
+	c.afterFitChange()
 	c.bumpVersion()
 }
 
-// fitViewportCamera fits the session camera to the Component's viewport DIP
-// dimensions while preserving the current viewing direction. Handlers run on
-// the main thread; when Component is not mounted (or its viewport has no
-// positive size yet), viewportDIP returns (0, 0) and the fit uses a 1:1 aspect
-// ratio.
+// fitViewportCamera animates a viewport-aware fit of the session camera while
+// preserving the current viewing direction. Handlers run on the main thread;
+// when Component is not mounted (or its viewport has no positive size yet),
+// viewportDIP returns (0, 0) and the fit uses a 1:1 aspect ratio.
 func (c *Controls) fitViewportCamera() {
-	w, h := c.component.viewportDIP()
-	c.session.FitCameraToViewport(w, h)
+	c.component.FitCamera()
+}
+
+func (c *Controls) afterFitChange() {
+	if c.component.isAnimating() {
+		c.component.notifyChangedMain()
+		return
+	}
+	c.component.Invalidate()
 }
 
 func (c *Controls) fitCamera() {
+	if c.component.isAnimating() {
+		return
+	}
 	c.fitViewportCamera()
-	c.component.Invalidate()
+	c.afterFitChange()
 	c.bumpVersion()
 }
 
 func (c *Controls) clearSelection() {
+	if c.component.isAnimating() {
+		return
+	}
 	c.session.ClearSelection()
 	c.component.Invalidate()
 	c.bumpVersion()

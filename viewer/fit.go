@@ -79,6 +79,28 @@ func fitAspect(width, height float32) float64 {
 	return min(max(a, 1e-4), 1e4)
 }
 
+// DefaultCamera returns the default hard-reset camera for the currently
+// compiled scene without mutating the session. It is the exact camera that
+// FitCamera would install.
+func (s *Session) DefaultCamera() Camera {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.scene == nil {
+		return fitSceneCamera(&scene.Scene{})
+	}
+	return fitSceneCamera(s.scene)
+}
+
+// FittedCamera returns the viewport-aware fit of the current camera direction
+// to width and height (in DIPs) without mutating the session. It is the exact
+// camera that FitCameraToViewport would install for the same inputs. Non-positive
+// or non-finite dimensions use a 1:1 aspect ratio.
+func (s *Session) FittedCamera(width, height float32) Camera {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return fitSceneCameraViewport(s.scene, s.camera, width, height)
+}
+
 // FitCameraToViewport fits the currently compiled scene into the viewport
 // aspect ratio given by width and height (in DIPs; only the ratio matters, so
 // device pixel ratio does not affect the result) without rebuilding geometry.

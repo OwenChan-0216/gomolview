@@ -69,12 +69,18 @@ type Options struct {
 // once; each mount has its own single render worker and bounded buffers.
 // Bitmap.Update and all MyGo element operations run on the main thread.
 type Component struct {
-	mu       sync.Mutex
-	opts     Options
-	mounts   map[*presenter]struct{}
-	mountSeq uint64
-	closed   bool
-	changes  ui.Signal[uint64]
+	mu        sync.Mutex
+	opts      Options
+	mounts    map[*presenter]struct{}
+	mountSeq  uint64
+	closed    bool
+	changes   ui.Signal[uint64]
+	animating ui.Signal[bool]
+
+	anim       *cameraAnimation
+	animCancel func()
+	animCtx    *ui.Context
+	animGen    uint64
 }
 
 // New creates a Component from opts. The caller owns Session and Renderer.
@@ -105,8 +111,9 @@ func New(opts Options) (*Component, error) {
 // overlays — an icon-only Reset view button (with accessible name and tooltip
 // "Reset view") in the top-right corner and a measurement summary (distance,
 // angle, or dihedral of the most recent 2, 3, or 4 selected atoms) in the
-// bottom-left. Reset view hard-resets the camera to its default orientation and
-// fitted zoom while keeping structure, representation, and selection.
+// bottom-left. Reset view animates the camera to its default hard-reset
+// orientation and fitted zoom (immediately with Reduce Motion) while keeping
+// structure, representation, and selection.
 // Application chrome such as representation buttons, supercell controls,
 // sidebars, and structure summaries belongs to Controls or the host shell and
 // is not added here.
@@ -155,6 +162,7 @@ func (c *Component) View() ui.Element {
 		p.stop()
 		p.teardownMain()
 		c.removeMount(p)
+		c.mountRemovedMain()
 	})
 	go p.runWorker()
 	return el
@@ -197,13 +205,16 @@ func (p *presenter) overlayChildren() {
 }
 
 func (p *presenter) resetView() {
+	if p.owner.isAnimating() {
+		return
+	}
+	p.resetPointer()
 	p.interacting = false
 	if p.idleCancel != nil {
 		p.idleCancel()
 		p.idleCancel = nil
 	}
-	p.session.FitCamera()
-	p.owner.Invalidate()
+	p.owner.ResetCamera()
 }
 
 // viewportDIP returns the DIP width and height of a mounted viewport for
@@ -265,9 +276,10 @@ func (c *Component) Invalidate() {
 	}
 }
 
-// Close cancels pending and in-flight renders of all mounts and prevents new
-// mounts from starting workers. It is idempotent and safe to call from any
-// goroutine; MyGo elements and their pixels are released on the main thread.
+// Close cancels pending and in-flight renders of all mounts, cancels any
+// running camera animation timer, and prevents new mounts from starting
+// workers. It is idempotent and safe to call from any goroutine; MyGo elements
+// and their pixels are released on the main thread.
 func (c *Component) Close() {
 	c.mu.Lock()
 	if c.closed {
@@ -280,7 +292,15 @@ func (c *Component) Close() {
 		mounts = append(mounts, p)
 	}
 	clear(c.mounts)
+	c.anim = nil
+	c.animGen++
+	animCtx := c.animCtx
 	c.mu.Unlock()
+	if animCtx != nil {
+		animCtx.Post(func() {
+			c.cancelCameraAnimation(false)
+		})
+	}
 	for _, p := range mounts {
 		p.stop()
 		p.ctxUI.Post(p.teardownMain)
@@ -497,6 +517,7 @@ func (p *presenter) teardownMain() {
 		p.idleCancel = nil
 	}
 	p.interacting = false
+	p.resetPointer()
 	p.presented = nil
 	p.bitmap = nil
 	p.hasFrame = false
@@ -636,6 +657,12 @@ func (p *presenter) endInteraction() {
 }
 
 func (p *presenter) onPointer(ev ui.PointerEvent) {
+	if p.owner.isAnimating() {
+		if ev.Kind == ui.PointerCancel {
+			p.resetPointer()
+		}
+		return
+	}
 	switch ev.Kind {
 	case ui.PointerPress:
 		if ev.Button != 0 {
@@ -704,6 +731,9 @@ func (p *presenter) onPointer(ev ui.PointerEvent) {
 }
 
 func (p *presenter) onScroll(ev ui.ScrollEvent) bool {
+	if p.owner.isAnimating() {
+		return false
+	}
 	if ev.DY == 0 {
 		return false
 	}
@@ -717,6 +747,9 @@ func (p *presenter) onScroll(ev ui.ScrollEvent) bool {
 const keyPanStepDIP = 48
 
 func (p *presenter) onKey(ev ui.KeyEvent) bool {
+	if p.owner.isAnimating() {
+		return false
+	}
 	if ev.Mods&(ui.Ctrl|ui.Alt|ui.Super) != 0 {
 		return false
 	}
