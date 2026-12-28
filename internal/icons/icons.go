@@ -10,13 +10,53 @@ import (
 //go:embed svg
 var svgFS embed.FS
 
+// AudioLines is the Lucide audio-lines icon.
+var AudioLines *ui.SVG = ui.MustParseSVG(embeddedSVG("audio-lines.svg"))
+
+// ChevronLeft is the Lucide chevron-left icon.
+var ChevronLeft *ui.SVG = ui.MustParseSVG(embeddedSVG("chevron-left.svg"))
+
+// ChevronRight is the Lucide chevron-right icon.
+var ChevronRight *ui.SVG = ui.MustParseSVG(embeddedSVG("chevron-right.svg"))
+
+// Eraser is the Lucide eraser icon.
+var Eraser *ui.SVG = ui.MustParseSVG(embeddedSVG("eraser.svg"))
+
+// Minus is the Lucide minus icon.
+var Minus *ui.SVG = ui.MustParseSVG(embeddedSVG("minus.svg"))
+
+// Pause is the Lucide pause icon.
+var Pause *ui.SVG = ui.MustParseSVG(embeddedSVG("pause.svg"))
+
+// Play is the Lucide play icon.
+var Play *ui.SVG = ui.MustParseSVG(embeddedSVG("play.svg"))
+
+// Plus is the Lucide plus icon.
+var Plus *ui.SVG = ui.MustParseSVG(embeddedSVG("plus.svg"))
+
 // RotateCcw is the Lucide rotate-ccw icon.
 var RotateCcw *ui.SVG = ui.MustParseSVG(embeddedSVG("rotate-ccw.svg"))
+
+// Scan is the Lucide scan icon.
+var Scan *ui.SVG = ui.MustParseSVG(embeddedSVG("scan.svg"))
+
+// Square is the Lucide square icon.
+var Square *ui.SVG = ui.MustParseSVG(embeddedSVG("square.svg"))
 
 // registry maps SVG file names under svg/ to their parsed icons. It is the
 // only registration point for icons in this package.
 var registry = map[string]*ui.SVG{
-	"rotate-ccw.svg": RotateCcw,
+	"audio-lines.svg":   AudioLines,
+	"chevron-left.svg":  ChevronLeft,
+	"chevron-right.svg": ChevronRight,
+	"eraser.svg":        Eraser,
+	"minus.svg":         Minus,
+	"pause.svg":         Pause,
+	"play.svg":          Play,
+	"plus.svg":          Plus,
+	"rotate-ccw.svg":    RotateCcw,
+	"scan.svg":          Scan,
+	"square.svg":        Square,
 }
 
 func embeddedSVG(name string) []byte {
