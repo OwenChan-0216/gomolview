@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/OwenChan-0216/gomolview/chem"
+	"github.com/OwenChan-0216/gomolview/internal/icons"
 	"github.com/OwenChan-0216/gomolview/trajectory"
 	"github.com/OwenChan-0216/gomolview/viewer"
 )
@@ -215,10 +216,11 @@ func vec3Norm(v chem.Vec3) float64 {
 	return math.Sqrt(float64(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]))
 }
 
-// View builds the timeline and vibration controls element tree in the current
-// MyGo view context. It is meant to be mounted outside the viewport, below it.
-// Cleanup cancels all pending timers, clears vibration arrows, and restores
-// equilibrium geometry if a displaced preview was active.
+// View builds the timeline, optimization curve, and vibration controls element
+// tree in the current MyGo view context. It is meant to be mounted outside the
+// viewport, in the side panel. Cleanup cancels all pending timers, clears
+// vibration arrows, and restores equilibrium geometry if a displaced preview
+// was active.
 func (c *TimelineControls) View() ui.Element {
 	c.ctx = ui.Current()
 	c.closed = false
@@ -229,8 +231,11 @@ func (c *TimelineControls) View() ui.Element {
 		style.Width(style.Fill),
 		style.Shrink(0),
 		style.Gap(6),
-		style.Padding(8, 12),
+		style.Padding(8),
 		style.Background(style.Palette.Surface),
+		style.BorderWidth(1),
+		style.BorderColor(style.Palette.Border),
+		style.Radius(6),
 	)
 	ui.OnCleanup(func() {
 		c.cleanupState()
@@ -248,17 +253,19 @@ func (c *TimelineControls) View() ui.Element {
 	})
 
 	root.Children(func() {
-		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-			ui.Button("Prev").Key("timeline-prev").Style(style.Shrink(0)).Disabled(func() bool {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+			ui.Button("").Label("Prev").Tooltip("Previous frame").Key("timeline-prev").Style(toolbarIconButtonStyle()).Disabled(func() bool {
 				return c.component.Animating() || c.vibrating.Get() || n <= 1 || c.frameIndexTracked() <= 0
 			}).OnClick(func() {
 				c.stepFrame(-1)
+			}).Children(func() {
+				toolbarIcon(icons.ChevronLeft)
 			})
 
 			ui.StepSlider(c.framePos, 0, float64(n-1), 1).
 				Label("Frame").
 				Key("timeline-frame-slider").
-				Style(style.Grow(1), style.Basis(120), style.Shrink(1)).
+				Style(style.Grow(1), style.Basis(80), style.MinWidth(40), style.Shrink(1)).
 				Disabled(func() bool {
 					return c.component.Animating() || c.vibrating.Get() || n <= 1
 				}).
@@ -266,32 +273,47 @@ func (c *TimelineControls) View() ui.Element {
 					c.onSliderInput()
 				})
 
-			ui.Button("Next").Key("timeline-next").Style(style.Shrink(0)).Disabled(func() bool {
+			ui.Button("").Label("Next").Tooltip("Next frame").Key("timeline-next").Style(toolbarIconButtonStyle()).Disabled(func() bool {
 				return c.component.Animating() || c.vibrating.Get() || n <= 1 || c.frameIndexTracked() >= n-1
 			}).OnClick(func() {
 				c.stepFrame(1)
+			}).Children(func() {
+				toolbarIcon(icons.ChevronRight)
 			})
 
-			ui.Button(func() string {
+			ui.Button("").Label(func() string {
 				if c.playing.Get() {
 					return "Pause"
 				}
 				return "Play"
-			}).Key("timeline-play").Style(style.Shrink(0)).Disabled(func() bool {
+			}).Tooltip(func() string {
+				if c.playing.Get() {
+					return "Pause playback"
+				}
+				return "Play frames"
+			}).Key("timeline-play").Style(toolbarIconButtonStyle()).Disabled(func() bool {
 				return c.component.Animating() || c.vibrating.Get() || n <= 1
 			}).OnClick(func() {
 				c.togglePlay()
+			}).Children(func() {
+				ui.Icon(func() *ui.SVG {
+					if c.playing.Get() {
+						return icons.Pause
+					}
+					return icons.Play
+				}).Style(style.Width(16), style.Height(16))
 			})
-
-			ui.Text(func() string {
-				idx := c.frameIndexTracked()
-				return fmt.Sprintf("Frame %d / %d", idx+1, n)
-			}).Style(style.Shrink(0))
 		})
 
 		ui.Text(func() string {
+			idx := c.frameIndexTracked()
+			return fmt.Sprintf("Frame %d / %d", idx+1, n)
+		}).Style(style.FontSize(12), style.Shrink(0))
+		ui.Text(func() string {
 			return c.frameMetaText(c.frameIndexTracked())
 		}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+
+		c.optimizationCharts()
 
 		if !c.doc.Complete {
 			ui.Text("Incomplete trajectory (partial data)").Style(
@@ -301,7 +323,7 @@ func (c *TimelineControls) View() ui.Element {
 		}
 
 		if hasModes {
-			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 				ui.Text("Vibration mode").Style(style.Shrink(0))
 				ui.SelectNamed(c.modeValue, c.modeValues, func(v string) string {
 					if label, ok := c.modeLabels[v]; ok {
@@ -311,22 +333,28 @@ func (c *TimelineControls) View() ui.Element {
 				}).
 					Label("Mode").
 					Key("vibration-mode").
-					Style(style.MinWidth(230), style.Grow(1)).
+					Style(style.MinWidth(0), style.Grow(1), style.Shrink(1)).
 					Disabled(func() bool { return c.component.Animating() }).
 					OnChange(func() {
 						c.onModeInput()
 					})
+			})
 
-				ui.Button("Vibrate").Key("timeline-vibrate").Style(style.Shrink(0)).Disabled(func() bool {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+				ui.Button("").Label("Vibrate").Tooltip("Start vibration preview").Key("timeline-vibrate").Style(toolbarIconButtonStyle()).Disabled(func() bool {
 					return c.component.Animating() || c.vibrating.Get() || c.modeValue.Get() == modeNoneValue
 				}).OnClick(func() {
 					c.startVibration()
+				}).Children(func() {
+					toolbarIcon(icons.AudioLines)
 				})
 
-				ui.Button("Stop").Key("timeline-vibrate-stop").Style(style.Shrink(0)).Disabled(func() bool {
+				ui.Button("").Label("Stop").Tooltip("Stop vibration preview").Key("timeline-vibrate-stop").Style(toolbarIconButtonStyle()).Disabled(func() bool {
 					return c.component.Animating() || !c.vibrating.Get()
 				}).OnClick(func() {
 					c.stopVibrationByUser()
+				}).Children(func() {
+					toolbarIcon(icons.Square)
 				})
 			})
 
@@ -697,5 +725,5 @@ func (c *TimelineControls) frameMetaText(idx int) string {
 		parts = append(parts, fmt.Sprintf("Energy %.6f Eh", f.Energy))
 	}
 	parts = append(parts, fmt.Sprintf("Converged: %t", f.Converged))
-	return strings.Join(parts, "  ·  ")
+	return strings.Join(parts, " · ")
 }

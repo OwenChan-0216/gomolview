@@ -161,9 +161,9 @@ func TestShellMountsTimelineOnlyForTrajectory(t *testing.T) {
 	}
 	defer timeline.Close()
 
-	var trajEls shellElements
+	var trajEls *shellElements
 	tt := ui.NewTester(func() {
-		trajEls = shellView(session, component, controls, "water_optimization.jsonl", false, timeline)
+		trajEls = shellView(session, component, controls, "water_optimization.jsonl", true, timeline)
 	}, 1100, 700)
 	if trajEls.timeline == nil || !trajEls.timeline.Valid() {
 		t.Fatal("JSONL shell did not mount timeline element")
@@ -172,16 +172,20 @@ func TestShellMountsTimelineOnlyForTrajectory(t *testing.T) {
 		t.Fatalf("JSONL timeline controls missing in shell: %v", tt.Texts())
 	}
 	vpRect := trajEls.viewport.Bounds()
+	cpRect := trajEls.controlsPanel.Bounds()
 	tlRect := trajEls.timeline.Bounds()
-	if tlRect.H <= 0 || tlRect.H >= vpRect.H || tlRect.Y < vpRect.Y {
-		t.Fatalf("timeline rect %+v not below canvas within viewport column %+v", tlRect, vpRect)
+	if tlRect.H <= 0 || tlRect.X < cpRect.X || tlRect.X+tlRect.W > cpRect.X+cpRect.W+1 {
+		t.Fatalf("timeline rect %+v not inside right controls panel %+v", tlRect, cpRect)
+	}
+	if vpRect.Y != 0 || vpRect.H != cpRect.H {
+		t.Fatalf("viewport should fill full center height without bottom timeline: viewport=%+v panel=%+v", vpRect, cpRect)
 	}
 	if len(tt.Untracked()) != 0 {
 		t.Fatalf("shell untracked reads: %v", tt.Untracked())
 	}
 	tt.Close()
 
-	var plainEls shellElements
+	var plainEls *shellElements
 	plainTT := ui.NewTester(func() {
 		plainEls = shellView(session, component, controls, "water.xyz", false, nil)
 	}, 1100, 700)

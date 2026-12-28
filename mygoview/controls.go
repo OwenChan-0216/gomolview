@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/OwenChan-0216/gomolview/chem"
+	"github.com/OwenChan-0216/gomolview/internal/icons"
 	"github.com/OwenChan-0216/gomolview/viewer"
 )
 
@@ -70,37 +71,45 @@ func (c *Controls) View() ui.Element {
 	root := ui.Column().Style(style.Width(style.Fill), style.Gap(6), style.Padding(8))
 	root.Children(func() {
 		ui.Row().Style(style.Gap(4), style.Wrap(true)).Children(func() {
-			ui.Button("Ball and Stick").Disabled(c.component.Animating).OnClick(func() {
+			ui.Button("Ball and Stick").Style(style.Padding(4, 8)).Disabled(c.component.Animating).OnClick(func() {
 				c.setRepresentation(viewer.RepresentationBallAndStick)
 			})
-			ui.Button("Wireframe").Disabled(c.component.Animating).OnClick(func() {
+			ui.Button("Wireframe").Style(style.Padding(4, 8)).Disabled(c.component.Animating).OnClick(func() {
 				c.setRepresentation(viewer.RepresentationWireframe)
 			})
-			ui.Button("CPK").Disabled(c.component.Animating).OnClick(func() {
+			ui.Button("CPK").Style(style.Padding(4, 8)).Disabled(c.component.Animating).OnClick(func() {
 				c.setRepresentation(viewer.RepresentationSpaceFilling)
 			})
 		})
-		ui.Row().Style(style.Gap(6)).Children(func() {
-			ui.Button("-").Key("supercell-decrease").Disabled(func() bool {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+			ui.Button("").Label("-").Tooltip("Decrease supercell").Key("supercell-decrease").Style(toolbarIconButtonStyle()).Disabled(func() bool {
 				return c.component.Animating() || c.supercell.Get() <= 1
 			}).OnClick(func() {
 				c.stepSupercell(-1)
+			}).Children(func() {
+				toolbarIcon(icons.Minus)
 			})
 			ui.Text(func() string {
 				c.trackSession()
 				s := c.session.Summary().Supercell
 				return fmt.Sprintf("Supercell: %dx%dx%d", s[0], s[1], s[2])
 			})
-			ui.Button("+").Key("supercell-increase").Disabled(c.component.Animating).OnClick(func() {
+			ui.Button("").Label("+").Tooltip("Increase supercell").Key("supercell-increase").Style(toolbarIconButtonStyle()).Disabled(c.component.Animating).OnClick(func() {
 				c.stepSupercell(1)
+			}).Children(func() {
+				toolbarIcon(icons.Plus)
 			})
 		})
-		ui.Row().Style(style.Gap(4), style.Wrap(true)).Children(func() {
-			ui.Button("Fit Camera").Disabled(c.component.Animating).OnClick(func() {
+		ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
+			ui.Button("").Label("Fit Camera").Tooltip("Fit Camera").Key("controls-fit-camera").Style(toolbarIconButtonStyle()).Disabled(c.component.Animating).OnClick(func() {
 				c.fitCamera()
+			}).Children(func() {
+				toolbarIcon(icons.Scan)
 			})
-			ui.Button("Clear Selection").Disabled(c.component.Animating).OnClick(func() {
+			ui.Button("").Label("Clear Selection").Tooltip("Clear Selection").Key("controls-clear-selection").Style(toolbarIconButtonStyle()).Disabled(c.component.Animating).OnClick(func() {
 				c.clearSelection()
+			}).Children(func() {
+				toolbarIcon(icons.Eraser)
 			})
 		})
 		ui.Text(func() string {
@@ -130,6 +139,14 @@ func (c *Controls) View() ui.Element {
 		})
 	})
 	return root
+}
+
+func toolbarIconButtonStyle() style.Attr {
+	return style.Of(style.Width(28), style.Height(28), style.Padding(4), style.Shrink(0))
+}
+
+func toolbarIcon(svg *ui.SVG) ui.Element {
+	return ui.Icon(svg).Style(style.Width(16), style.Height(16))
 }
 
 func (c *Controls) trackSession() {

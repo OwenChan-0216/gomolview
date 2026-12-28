@@ -74,10 +74,10 @@ func runWindow(session *viewer.Session, title string, width, height int, scale f
 	return nil
 }
 
-func shellView(_ *viewer.Session, component *mygoview.Component, controls *mygoview.Controls, title string, showControls bool, timeline *mygoview.TimelineControls) shellElements {
+func shellView(_ *viewer.Session, component *mygoview.Component, controls *mygoview.Controls, title string, showControls bool, timeline *mygoview.TimelineControls) *shellElements {
 	showPanel := ui.NewSignal(showControls)
 
-	out := shellElements{controlsPanel: new(ui.Element)}
+	out := &shellElements{controlsPanel: new(ui.Element)}
 	ui.Row().Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch), s.Gap(0),
 	).Children(func() {
@@ -95,17 +95,23 @@ func shellView(_ *viewer.Session, component *mygoview.Component, controls *mygov
 			s.Grow(1), s.Basis(0), s.Height(s.Fill), s.MinWidth(0), s.Gap(0),
 		).Children(func() {
 			component.View().Style(s.Grow(1), s.Basis(0), s.Width(s.Fill), s.MinHeight(0))
-			if timeline != nil {
-				el := timeline.View().Style(s.Width(s.Fill), s.Shrink(0))
-				out.timeline = &el
-			}
 		})
 
 		ui.Show(showPanel, func() {
 			*out.controlsPanel = ui.Column().Style(
-				s.Width(controlsSidebarSize), s.Height(s.Fill), s.Shrink(0),
+				s.Width(controlsSidebarSize), s.Height(s.Fill), s.Shrink(0), s.MinHeight(0),
 			).Children(func() {
-				controls.View()
+				ui.ScrollView().Style(
+					s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0),
+				).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(4)).Children(func() {
+						controls.View()
+						if timeline != nil {
+							el := timeline.View().Style(s.Width(s.Fill), s.Shrink(0))
+							out.timeline = &el
+						}
+					})
+				})
 			})
 		})
 	})

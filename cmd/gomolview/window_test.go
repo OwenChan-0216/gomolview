@@ -92,7 +92,7 @@ func assertRectNear(t *testing.T, label string, got ui.Rect, wantX, wantY, wantW
 
 func TestShellLayoutCompositionResizeAndToggle(t *testing.T) {
 	session, component, controls := newShellFixture(t)
-	var els shellElements
+	var els *shellElements
 	tt := ui.NewTester(func() {
 		els = shellView(session, component, controls, "water.xyz", true, nil)
 	}, 1200, 800)
@@ -152,7 +152,7 @@ func TestShellLayoutCompositionResizeAndToggle(t *testing.T) {
 
 func TestShellLayoutInitiallyHiddenAndFitCamera(t *testing.T) {
 	session, component, controls := newShellFixture(t)
-	var els shellElements
+	var els *shellElements
 	tt := ui.NewTester(func() {
 		els = shellView(session, component, controls, "water.xyz", false, nil)
 	}, 900, 600)
