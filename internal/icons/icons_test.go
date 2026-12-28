@@ -101,6 +101,12 @@ func TestIconRegistry(t *testing.T) {
 	if registry["zoom-out.svg"] != ZoomOut || ZoomOut == nil {
 		t.Error(`registry["zoom-out.svg"] must map to the exported ZoomOut icon`)
 	}
+	if registry["maximize.svg"] != Maximize || Maximize == nil {
+		t.Error(`registry["maximize.svg"] must map to the exported Maximize icon`)
+	}
+	if registry["minimize.svg"] != Minimize || Minimize == nil {
+		t.Error(`registry["minimize.svg"] must map to the exported Minimize icon`)
+	}
 }
 
 func collectSVGFiles(t *testing.T) []string {

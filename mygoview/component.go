@@ -69,13 +69,14 @@ type Options struct {
 // once; each mount has its own single render worker and bounded buffers.
 // Bitmap.Update and all MyGo element operations run on the main thread.
 type Component struct {
-	mu        sync.Mutex
-	opts      Options
-	mounts    map[*presenter]struct{}
-	mountSeq  uint64
-	closed    bool
-	changes   ui.Signal[uint64]
-	animating ui.Signal[bool]
+	mu         sync.Mutex
+	opts       Options
+	mounts     map[*presenter]struct{}
+	mountSeq   uint64
+	closed     bool
+	changes    ui.Signal[uint64]
+	animating  ui.Signal[bool]
+	fullScreen ui.Signal[bool]
 
 	anim       *cameraAnimation
 	animCancel func()
@@ -109,30 +110,63 @@ func New(opts Options) (*Component, error) {
 // context and mounts a presenter for it. The element is the minimal embedded
 // viewport: it renders the chemical scene plus small in-viewport overlays:
 // a vertical icon-only button group in the top-right corner (Reset view, Fit
-// Camera, Clear Selection), a vertical icon-only button group in the
-// bottom-right corner (Zoom in, Zoom out), and a measurement summary (distance,
-// angle, or dihedral of the most recent 2, 3, or 4 selected atoms) in the
-// bottom-left. Each overlay button is 28x28 DIP with an accessible name, tooltip,
-// key, and Lucide icon; all five ignore clicks and handler calls while a camera
-// animation is running, without losing keyboard focus.
+// Camera, Clear Selection, Enter fullscreen), a vertical icon-only button group
+// in the bottom-right corner (Zoom in, Zoom out), a measurement summary
+// (distance, angle, or dihedral of the most recent 2, 3, or 4 selected atoms)
+// in the bottom-left, and a keyboard atom-roaming HUD in the top-left while
+// roaming is active. Each overlay button is 28x28 DIP with an accessible name,
+// tooltip, key, and Lucide icon; all six ignore clicks and handler calls while a
+// camera animation is running, without losing keyboard focus.
 //
 // Reset view animates the camera to its default hard-reset orientation and
 // fitted zoom (immediately with Reduce Motion) while keeping structure,
 // representation, and selection. Fit Camera animates a viewport-aware fit that
 // preserves viewing direction and selection. Clear Selection clears the atom
-// selection without moving the camera. Zoom in and Zoom out scale orthographic
-// OrthoHeight by exp(∓0.24) per click (equivalent to wheel scrollDY ∓120) without
-// moving Target or the viewing direction, rendering at interactive pixel budget
-// and restoring full quality after idle. Viewport button clicks never reach
-// canvas picking or OnClick.
+// selection and exits atom roaming without moving the camera. Zoom in and Zoom
+// out animate orthographic OrthoHeight (or perspective Eye distance) over the
+// 160 ms camera animation to zoomCamera endpoints exp(∓0.24) per click
+// (equivalent to wheel scrollDY ∓120) without moving Target or the viewing
+// direction, rendering at interactive pixel budget during ticks and restoring
+// full quality at the endpoint. Overlapping zoom or other camera animation
+// requests are ignored; with Reduce Motion the target applies immediately.
+// Viewport button clicks never reach canvas picking or OnClick.
+//
+// The fullscreen button and F11 only toggle the Component's fullscreen request
+// state (Enter fullscreen / Maximize when off, Exit fullscreen / Minimize when
+// on). The host shell observes FullScreen to drive system fullscreen and panel
+// visibility; switching fullscreen never resets camera or selection.
 //
 // Application chrome such as representation buttons, supercell controls,
 // structure summaries, and trajectory/vibration controls belongs to Controls,
 // TimelineControls, or the host shell (typically in a side panel) and is not
 // added here.
 //
-// Mouse wheel zooms, primary-button drag orbits, Shift+drag or arrow keys pan,
-// a plain click replaces the atom selection, and Ctrl+click toggles it.
+// Mouse wheel zooms immediately, primary-button drag orbits, and Shift+drag
+// pans. When the viewport or an overlay inside it has focus (and no camera
+// animation is running):
+//   - Arrow keys or W/A/S/D pan (W/A/S/D match Up/Left/Down/Right).
+//   - I/J/K/L orbit: J/L yaw left/right, I/K pitch up/down (Eye rises on I).
+//   - F5 runs Reset view; Ctrl+F runs Fit Camera.
+//   - Ctrl+Equal (Shift allowed, i.e. Ctrl++) or Ctrl+NumpadAdd zooms in with
+//     the animated Zoom in step; Ctrl+Minus or Ctrl+NumpadSubtract zooms out.
+//   - F11 toggles the viewport fullscreen request state.
+//   - Esc clears all selected atoms and exits keyboard roaming. When nothing is
+//     selected and roaming is inactive, Esc is left to the host shell (so it can
+//     leave system fullscreen).
+//
+// Keyboard atom roaming starts with Tab while the viewport box itself has
+// focus: Tab steps forward and Shift+Tab backward through Structure().Atoms in
+// stable order (wrapping around, starting at the first atom on Tab and the last
+// on Shift+Tab), without changing the current selection. Enter applies
+// SelectionToggle on the cursor atom only: other selected atoms are kept and
+// Active follows viewer selection rules so measurements stay consistent. The
+// top-left HUD shows the cursor atom's 1-based index/total, ID, element symbol,
+// selected state, and key hints. Pressing Esc exits roaming and releases the
+// next Tab to normal MyGo focus traversal (no keyboard trap); Tab on an overlay
+// button also uses normal focus traversal. Pressing the mouse on the canvas or
+// Clear Selection also exits roaming. Roaming state resets safely when the
+// structure model epoch or cursor atom identity no longer matches and is
+// ignored on an empty structure, after unmount/Close, and during animations.
 //
 // The default style fills its parent and can be extended on the returned
 // element. Cleanup runs when MyGo disposes the element's scope (for example
@@ -169,6 +203,11 @@ func (c *Component) View() ui.Element {
 	el.OnPointer(p.onPointer)
 	el.OnScroll(p.onScroll)
 	el.OnKey(p.onKey)
+	el.OnFocus(func(on bool) {
+		if on {
+			p.tabReleased = false
+		}
+	})
 	el.Children(p.overlayChildren)
 
 	ui.OnCleanup(func() {
@@ -197,6 +236,7 @@ func (p *presenter) overlayChildren() {
 		p.overlayIconButton("Reset view", "reset-view", icons.RotateCcw, p.resetView)
 		p.overlayIconButton("Fit Camera", "fit-camera", icons.Scan, p.fitView)
 		p.overlayIconButton("Clear Selection", "clear-selection", icons.Eraser, p.clearSelection)
+		p.overlayFullScreenButton()
 	})
 
 	ui.Column().Style(
@@ -226,6 +266,28 @@ func (p *presenter) overlayChildren() {
 				style.FontSize(12),
 				style.TextColor(style.RGB(235, 238, 245)),
 			)
+		})
+	})
+
+	ui.Show(func() bool { return p.roamText() != "" }, func() {
+		ui.Box().PassThrough(true).Style(
+			style.Position(style.Absolute),
+			style.Left(8),
+			style.Top(8),
+			style.Padding(4, 8),
+			style.Radius(4),
+			style.Background(style.RGBA(0, 0, 0, 0.62)),
+		).Children(func() {
+			ui.Column().PassThrough(true).Style(style.Gap(2)).Children(func() {
+				ui.Text(p.roamText).Style(
+					style.FontSize(12),
+					style.TextColor(style.RGB(235, 238, 245)),
+				)
+				ui.Text(roamHintText).Style(
+					style.FontSize(11),
+					style.TextColor(style.RGB(190, 198, 212)),
+				)
+			})
 		})
 	})
 }
@@ -277,6 +339,7 @@ func (p *presenter) clearSelection() {
 	if p.owner.isAnimating() || p.stopped() {
 		return
 	}
+	p.roam.Set(roamCursorState{})
 	p.session.ClearSelection()
 	for _, m := range p.owner.mountsSnapshot() {
 		m.requestFrame()
@@ -284,14 +347,16 @@ func (p *presenter) clearSelection() {
 	p.owner.notifyChangedMain()
 }
 
+// zoomBy animates the camera to zoomCamera(base, scrollDY) over the shared
+// 160 ms camera animation. Overlapping requests are ignored; Reduce Motion (or
+// an unmounted presenter) applies the endpoint immediately at full quality.
 func (p *presenter) zoomBy(scrollDY float32) {
-	if p.owner.isAnimating() || p.stopped() {
+	if p.owner.isAnimating() || p.stopped() || scrollDY == 0 {
 		return
 	}
-	cam := zoomCamera(p.session.Snapshot().Camera, scrollDY)
-	p.session.SetCamera(cam)
-	p.noteInteractiveInput()
-	p.requestInteractiveFrame()
+	base := p.session.Snapshot().Camera
+	target := zoomCamera(base, scrollDY)
+	p.owner.startCameraAnimation(func() viewer.Camera { return target })
 }
 
 func (p *presenter) stopped() bool {
@@ -493,6 +558,8 @@ type presenter struct {
 	mainCleaned bool
 	interacting bool
 	idleCancel  func()
+	roam        ui.Signal[roamCursorState]
+	tabReleased bool
 
 	pressed  bool
 	dragging bool
@@ -601,6 +668,8 @@ func (p *presenter) teardownMain() {
 	}
 	p.interacting = false
 	p.resetPointer()
+	p.roam.Set(roamCursorState{})
+	p.tabReleased = false
 	p.presented = nil
 	p.bitmap = nil
 	p.hasFrame = false
@@ -751,6 +820,8 @@ func (p *presenter) onPointer(ev ui.PointerEvent) {
 		if ev.Button != 0 {
 			return
 		}
+		p.roam.Set(roamCursorState{})
+		p.tabReleased = false
 		p.pressed = true
 		p.dragging = false
 		p.panMode = ev.Mods&ui.Shift != 0
@@ -824,33 +895,5 @@ func (p *presenter) onScroll(ev ui.ScrollEvent) bool {
 	p.session.SetCamera(cam)
 	p.noteInteractiveInput()
 	p.requestInteractiveFrame()
-	return true
-}
-
-const keyPanStepDIP = 48
-
-func (p *presenter) onKey(ev ui.KeyEvent) bool {
-	if p.owner.isAnimating() {
-		return false
-	}
-	if ev.Mods&(ui.Ctrl|ui.Alt|ui.Super) != 0 {
-		return false
-	}
-	var dx, dy float32
-	switch ev.Key {
-	case ui.KeyLeft:
-		dx = keyPanStepDIP
-	case ui.KeyRight:
-		dx = -keyPanStepDIP
-	case ui.KeyUp:
-		dy = keyPanStepDIP
-	case ui.KeyDown:
-		dy = -keyPanStepDIP
-	default:
-		return false
-	}
-	cam := panCamera(p.session.Snapshot().Camera, dx, dy, p.vp.h)
-	p.session.SetCamera(cam)
-	p.requestFrame()
 	return true
 }

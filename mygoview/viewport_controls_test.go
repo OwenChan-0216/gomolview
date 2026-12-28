@@ -20,6 +20,7 @@ var viewportButtonSpecs = []struct {
 	{"Reset view", "Reset view"},
 	{"Fit Camera", "Fit Camera"},
 	{"Clear Selection", "Clear Selection"},
+	{"Enter fullscreen", "Enter fullscreen"},
 	{"Zoom in", "Zoom in"},
 	{"Zoom out", "Zoom out"},
 }
@@ -56,7 +57,24 @@ func assertCloseRatio(t *testing.T, label string, got, want float64) {
 
 func TestViewportOverlayButtonsLayoutAccessibilityAndUniqueness(t *testing.T) {
 	s := newControlsFixture(t, false, 4)
-	comp, _, ctls, tt, p := mountControlsAndCanvas(t, s)
+	comp, err := New(Options{Session: s, Renderer: newFakeRenderer(false, true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer comp.Close()
+	ctls, err := NewControls(ControlsOptions{Session: s, Component: comp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Of(style.Width(style.Fill), style.Height(style.Fill))).Children(func() {
+			comp.View().Style(style.Width(420), style.Height(300))
+			ctls.View()
+		})
+	}, 640, 860)
+	defer tt.Close()
+	p := onlyPresenter(t, comp)
+	settleLatest(t, tt, p)
 	if err := s.SelectAtoms(viewer.SelectionReplace, []chem.AtomOccurrence{{BaseCellAtom: 1}, {BaseCellAtom: 2}}); err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +95,7 @@ func TestViewportOverlayButtonsLayoutAccessibilityAndUniqueness(t *testing.T) {
 		}
 
 		reset, fit, clear := rects["Reset view"], rects["Fit Camera"], rects["Clear Selection"]
+		fs := rects["Enter fullscreen"]
 		zin, zout := rects["Zoom in"], rects["Zoom out"]
 
 		right := vr.X + vr.W - viewportOverlayMarginDIP - viewportButtonSizeDIP
@@ -86,14 +105,18 @@ func TestViewportOverlayButtonsLayoutAccessibilityAndUniqueness(t *testing.T) {
 		if math.Abs(float64(reset.Y-(vr.Y+viewportOverlayMarginDIP))) > 1 {
 			t.Fatalf("%s: Reset y = %v, want top margin near %v", step, reset.Y, vr.Y+viewportOverlayMarginDIP)
 		}
-		if math.Abs(float64(reset.X-fit.X)) > 0.5 || math.Abs(float64(reset.X-clear.X)) > 0.5 {
-			t.Fatalf("%s: top-right group not vertically aligned: %+v %+v %+v", step, reset, fit, clear)
+		if math.Abs(float64(reset.X-fit.X)) > 0.5 || math.Abs(float64(reset.X-clear.X)) > 0.5 || math.Abs(float64(reset.X-fs.X)) > 0.5 {
+			t.Fatalf("%s: top-right group not vertically aligned: %+v %+v %+v %+v", step, reset, fit, clear, fs)
 		}
-		if !(reset.Y < fit.Y && fit.Y < clear.Y) {
-			t.Fatalf("%s: top-right order = Reset(%v) Fit(%v) Clear(%v), want Reset<Fit<Clear", step, reset.Y, fit.Y, clear.Y)
+		if !(reset.Y < fit.Y && fit.Y < clear.Y && clear.Y < fs.Y) {
+			t.Fatalf("%s: top-right order = Reset(%v) Fit(%v) Clear(%v) FS(%v), want Reset<Fit<Clear<FS", step, reset.Y, fit.Y, clear.Y, fs.Y)
 		}
 		gap1 := fit.Y - (reset.Y + reset.H)
 		gap2 := clear.Y - (fit.Y + fit.H)
+		gapFS := fs.Y - (clear.Y + clear.H)
+		if gapFS <= 0 || math.Abs(float64(gapFS-gap1)) > 0.5 {
+			t.Fatalf("%s: fullscreen gap %v differs from top-right gap %v", step, gapFS, gap1)
+		}
 		if gap1 <= 0 || math.Abs(float64(gap1-gap2)) > 0.5 {
 			t.Fatalf("%s: top-right gaps not uniform: %v, %v", step, gap1, gap2)
 		}
@@ -116,7 +139,7 @@ func TestViewportOverlayButtonsLayoutAccessibilityAndUniqueness(t *testing.T) {
 				t.Fatalf("%s: button rect %+v outside viewport %+v", step, r, vr)
 			}
 		}
-		all := []ui.Rect{reset, fit, clear, zin, zout}
+		all := []ui.Rect{reset, fit, clear, fs, zin, zout}
 		for i := range all {
 			for j := i + 1; j < len(all); j++ {
 				if rectsIntersect(all[i], all[j]) {
@@ -291,13 +314,59 @@ func TestViewportZoomButtonsRatioRoundTripAndRenderBudget(t *testing.T) {
 			h0 := float64(cam0.OrthoHeight)
 			wantZoomIn := zoomCamera(cam0, -zoomButtonScrollStep)
 
+			callsBefore := f.count()
 			if err := tt.Click("Zoom in"); err != nil {
 				t.Fatal(err)
+			}
+			if !c.Animating() {
+				t.Fatalf("DPR %v Zoom in button did not start a camera animation", dpr)
+			}
+			// Overlapping zoom button requests are ignored while animating.
+			if err := tt.Click("Zoom out"); err != nil {
+				t.Fatal(err)
+			}
+			if err := tt.Click("Zoom in"); err != nil {
+				t.Fatal(err)
+			}
+
+			tt.Advance(32 * time.Millisecond)
+			select {
+			case <-p.jobPosted:
+			case <-time.After(testTimeout):
+				t.Fatalf("DPR %v timed out waiting for interactive zoom render", dpr)
+			}
+			tt.Frame() // deliver interactive frame; clock stays mid-animation
+			midCam := s.Snapshot().Camera
+			if !c.Animating() {
+				t.Fatalf("DPR %v Zoom in finished during midpoint check", dpr)
+			}
+			if midCam.OrthoHeight <= wantZoomIn.OrthoHeight || midCam.OrthoHeight >= cam0.OrthoHeight {
+				t.Fatalf("DPR %v Zoom in midpoint OrthoHeight = %v, want between %v and %v", dpr, midCam.OrthoHeight, wantZoomIn.OrthoHeight, cam0.OrthoHeight)
+			}
+			if midCam.Target != cam0.Target || midCam.Up != cam0.Up {
+				t.Fatalf("DPR %v orthographic Zoom in midpoint moved Target/Up: before=%+v after=%+v", dpr, cam0, midCam)
+			}
+			f.mu.Lock()
+			sawInteractive := false
+			for _, call := range f.calls[callsBefore:] {
+				if float64(call.opts.Scale) < 1 {
+					sawInteractive = true
+					assertInteractiveScale(t, call, 1)
+				}
+			}
+			f.mu.Unlock()
+			if !sawInteractive {
+				t.Fatalf("DPR %v animated Zoom in did not render interactive pixel-budget frames", dpr)
+			}
+
+			tt.Advance(cameraAnimDuration)
+			if c.Animating() {
+				t.Fatalf("DPR %v animation still running after duration", dpr)
 			}
 			settleLatest(t, tt, p)
 			camIn := s.Snapshot().Camera
 			if camIn != wantZoomIn {
-				t.Fatalf("DPR %v Zoom in camera = %+v, want zoomCamera(...,-120) = %+v", dpr, camIn, wantZoomIn)
+				t.Fatalf("DPR %v Zoom in camera = %+v, want exact zoomCamera(...,-120) = %+v", dpr, camIn, wantZoomIn)
 			}
 			assertCloseRatio(t, "Zoom in OrthoHeight", float64(camIn.OrthoHeight), h0*math.Exp(-0.24))
 			if camIn.Target != cam0.Target || camIn.Eye != cam0.Eye || camIn.Up != cam0.Up {
@@ -306,59 +375,47 @@ func TestViewportZoomButtonsRatioRoundTripAndRenderBudget(t *testing.T) {
 			if snap := s.Snapshot(); snap.Style.Representation != viewer.RepresentationSpaceFilling || len(snap.Selection.Atoms) != 1 {
 				t.Fatalf("Zoom changed style or selection: %+v", snap)
 			}
-
-			// Interactive frames rendered within the pixel budget before idle
-			// restoration; idle timer restores full-quality scale 1.
-			f.mu.Lock()
-			sawInteractive := false
-			for _, call := range f.calls {
-				if float64(call.opts.Scale) < 1 {
-					sawInteractive = true
-					assertInteractiveScale(t, call, 1)
-				}
-			}
-			f.mu.Unlock()
-			if !sawInteractive {
-				t.Fatalf("DPR %v Zoom in did not use interactive pixel-budget scale", dpr)
-			}
 			tt.Advance(interactiveIdleDelay + 32*time.Millisecond)
 			settleLatest(t, tt, p)
 			if got := f.lastCall(t).opts.Scale; got != 1 {
-				t.Fatalf("post-zoom idle scale = %v, want 1", got)
+				t.Fatalf("post-zoom full-quality scale = %v, want 1", got)
+			}
+			if p.interacting {
+				t.Fatal("presenter still marked interacting after zoom animation completed")
 			}
 
-			// Zoom out reverses Zoom in back to the starting OrthoHeight.
+			// Zoom out animates back to the starting OrthoHeight.
 			if err := tt.Click("Zoom out"); err != nil {
 				t.Fatal(err)
 			}
-			settleLatest(t, tt, p)
+			finishCameraAnimation(t, tt, c)
 			camOut := s.Snapshot().Camera
 			assertCloseRatio(t, "Zoom in -> Zoom out round trip OrthoHeight", float64(camOut.OrthoHeight), h0)
 			if camOut.Target != cam0.Target || camOut.Eye != cam0.Eye || camOut.Up != cam0.Up {
 				t.Fatalf("Zoom round trip moved Eye/Target/Up: %+v vs %+v", cam0, camOut)
 			}
 
-			// Multiple steps compound by exp(∓0.24) and round trip cleanly.
-			if err := tt.Click("Zoom out"); err != nil {
-				t.Fatal(err)
+			// Sequential steps compound by exp(∓0.24); overlapping steps within
+			// one animation window are ignored.
+			for range 2 {
+				if err := tt.Click("Zoom out"); err != nil {
+					t.Fatal(err)
+				}
+				_ = tt.Click("Zoom out") // overlapping: ignored
+				finishCameraAnimation(t, tt, c)
 			}
-			if err := tt.Click("Zoom out"); err != nil {
-				t.Fatal(err)
-			}
-			assertCloseRatio(t, "two Zoom out clicks OrthoHeight", float64(s.Snapshot().Camera.OrthoHeight), h0*math.Exp(0.48))
-			if err := tt.Click("Zoom in"); err != nil {
-				t.Fatal(err)
-			}
-			if err := tt.Click("Zoom in"); err != nil {
-				t.Fatal(err)
+			assertCloseRatio(t, "two sequential Zoom out steps OrthoHeight", float64(s.Snapshot().Camera.OrthoHeight), h0*math.Exp(0.48))
+			for range 2 {
+				if err := tt.Click("Zoom in"); err != nil {
+					t.Fatal(err)
+				}
+				finishCameraAnimation(t, tt, c)
 			}
 			assertCloseRatio(t, "two-step round trip OrthoHeight", float64(s.Snapshot().Camera.OrthoHeight), h0)
 
 			if info, ok := tt.AccessByRole(ui.RoleButton, "Zoom in"); !ok || math.Abs(float64(info.Bounds.W-28)) > 1 {
 				t.Fatalf("DPR %v Zoom in DIP bounds = %+v, want 28x28", dpr, info.Bounds)
 			}
-			tt.Advance(interactiveIdleDelay + 32*time.Millisecond)
-			settleLatest(t, tt, p)
 			if pick.callCount() != 0 {
 				t.Fatalf("Zoom clicks triggered picks: %d", pick.callCount())
 			}
@@ -406,6 +463,10 @@ func TestViewportButtonsAnimationLockCloseAndUnmount(t *testing.T) {
 		p.clearSelection()
 		p.fitView()
 		p.resetView()
+		p.toggleFullScreen()
+		if c.FullScreen() {
+			t.Fatal("locked toggleFullScreen handler changed fullscreen state")
+		}
 		if s.Snapshot().Camera != camLocked {
 			t.Fatalf("locked presenter handlers moved camera: %+v -> %+v", camLocked, s.Snapshot().Camera)
 		}
@@ -415,7 +476,7 @@ func TestViewportButtonsAnimationLockCloseAndUnmount(t *testing.T) {
 
 		// Real button clicks during the animation are also ignored: Clear leaves
 		// selection intact and overlapping Fit/Reset/Zoom preserve the endpoint.
-		for _, name := range []string{"Clear Selection", "Zoom in", "Zoom out", "Reset view", "Fit Camera"} {
+		for _, name := range []string{"Clear Selection", "Zoom in", "Zoom out", "Reset view", "Fit Camera", "Enter fullscreen"} {
 			_ = tt.Click(name)
 			if len(s.Snapshot().Selection.Atoms) != 2 {
 				t.Fatalf("clicking %q during animation cleared selection", name)
@@ -435,6 +496,7 @@ func TestViewportButtonsAnimationLockCloseAndUnmount(t *testing.T) {
 		if err := tt.Click("Zoom in"); err != nil {
 			t.Fatal(err)
 		}
+		finishCameraAnimation(t, tt, c)
 		assertCloseRatio(t, "post-unlock Zoom in OrthoHeight", float64(s.Snapshot().Camera.OrthoHeight), hBefore*math.Exp(-0.24))
 	})
 
@@ -516,7 +578,7 @@ func TestViewportButtonsClickThroughAndMultiMount(t *testing.T) {
 			tt.SetScale(dpr)
 			settleLatest(t, tt, p)
 
-			for _, name := range []string{"Reset view", "Fit Camera", "Clear Selection", "Zoom in", "Zoom out"} {
+			for _, name := range []string{"Reset view", "Fit Camera", "Clear Selection", "Enter fullscreen", "Zoom in", "Zoom out"} {
 				r := viewportButtonRect(t, tt, name)
 				// Click center and inset corner points inside each button.
 				for _, pt := range []ui.Point{
@@ -569,7 +631,7 @@ func TestViewportButtonsClickThroughAndMultiMount(t *testing.T) {
 		}
 		tt.Frame()
 
-		for _, name := range []string{"Reset view", "Fit Camera", "Clear Selection", "Zoom in", "Zoom out"} {
+		for _, name := range []string{"Reset view", "Fit Camera", "Clear Selection", "Enter fullscreen", "Zoom in", "Zoom out"} {
 			if got := countViewportButton(tt, name); got != 2 {
 				t.Fatalf("two mounts: %q button count = %d, want 2", name, got)
 			}
@@ -596,8 +658,10 @@ func TestViewportButtonsClickThroughAndMultiMount(t *testing.T) {
 
 		h0 := float64(s.Snapshot().Camera.OrthoHeight)
 		tt.ClickAt(btn2.Center())
+		finishCameraAnimation(t, tt, c)
 		assertCloseRatio(t, "second mount Zoom in single step", float64(s.Snapshot().Camera.OrthoHeight), h0*math.Exp(-0.24))
 		tt.ClickAt(btn1.Center())
+		finishCameraAnimation(t, tt, c)
 		assertCloseRatio(t, "first mount Zoom in single step", float64(s.Snapshot().Camera.OrthoHeight), h0*math.Exp(-0.48))
 
 		showFirst.Set(false)
@@ -609,6 +673,7 @@ func TestViewportButtonsClickThroughAndMultiMount(t *testing.T) {
 		if err := tt.Click("Zoom in"); err != nil {
 			t.Fatal(err)
 		}
+		finishCameraAnimation(t, tt, c)
 		assertCloseRatio(t, "surviving mount Zoom in after sibling unmount", float64(s.Snapshot().Camera.OrthoHeight), hBefore*math.Exp(-0.24))
 
 		for _, p := range livePresenters(c) {

@@ -20,6 +20,8 @@ be created inside views, never at package initialization.
 | `chevron-left.svg` | `https://github.com/lucide-icons/lucide/blob/1.96.0/icons/chevron-left.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/92e9f3192b35c5ef10375626234e68bf29afde52/icons/chevron-left.svg` | `83b0681aa38bf55e9d52a1e4b4cced624abe1fe7678ecafda133a574f1161d93` |
 | `chevron-right.svg` | `https://github.com/lucide-icons/lucide/blob/1.96.0/icons/chevron-right.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/92e9f3192b35c5ef10375626234e68bf29afde52/icons/chevron-right.svg` | `2758143d7b2434e4aa7307dfd34405c87909ff4052f21b5f3f40d45224b4f19b` |
 | `eraser.svg` | `https://github.com/lucide-icons/lucide/blob/1.96.0/icons/eraser.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/92e9f3192b35c5ef10375626234e68bf29afde52/icons/eraser.svg` | `838d4355dd49340523c38a22a2d23f1aca72ef42f8eba79f6a0c84bf6e27b929` |
+| `maximize.svg` | `https://github.com/lucide-icons/lucide/blob/1.96.0/icons/maximize.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/92e9f3192b35c5ef10375626234e68bf29afde52/icons/maximize.svg` | `1f790856b0de805ab62e871609f1990b89d227d472022e57a11fde015aad4826` |
+| `minimize.svg` | `https://github.com/lucide-icons/lucide/blob/1.96.0/icons/minimize.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/92e9f3192b35c5ef10375626234e68bf29afde52/icons/minimize.svg` | `7daa304bc3dccac1f100304e66a41139662cc6c0ba3eba67480d97466a9ce02b` |
 | `minus.svg` | `https://github.com/lucide-icons/lucide/blob/1.96.0/icons/minus.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/92e9f3192b35c5ef10375626234e68bf29afde52/icons/minus.svg` | `a0c743ab6dbf545d8a6e19ef3874f48ede686ce68d25e231bd81f540d97b1f19` |
 | `pause.svg` | `https://github.com/lucide-icons/lucide/blob/1.96.0/icons/pause.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/92e9f3192b35c5ef10375626234e68bf29afde52/icons/pause.svg` | `f122ec4ea7f5693a0b1baafa9c708b53980dc87b4aacb297c6e6f71c1a4c115c` |
 | `play.svg` | `https://github.com/lucide-icons/lucide/blob/1.96.0/icons/play.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/92e9f3192b35c5ef10375626234e68bf29afde52/icons/play.svg` | `d7c34786135922a92b6896f6c2384ceeb0346afbf6041dc79982011411409833` |
@@ -71,6 +73,7 @@ reproduced verbatim in [`LICENSE`](./LICENSE) from commit
 
 Most icons here (`audio-lines`, `eraser`, `pause`, `play`, `rotate-ccw`, `scan`)
 are native Lucide artwork under the ISC License; `chevron-left`, `chevron-right`,
-`minus`, `plus`, `square`, `zoom-in`, and `zoom-out` are in Lucide's Feather-derived
-icon list and are also covered by the MIT notice reproduced in `LICENSE`. Keep `LICENSE` with this
+`maximize`, `minimize`, `minus`, `plus`, `square`, `zoom-in`, and `zoom-out` are in
+Lucide's Feather-derived icon list and are also covered by the MIT notice
+reproduced in `LICENSE`. Keep `LICENSE` with this
 package and ensure it is included in redistributions that ship these icons.

@@ -22,6 +22,12 @@ var ChevronRight *ui.SVG = ui.MustParseSVG(embeddedSVG("chevron-right.svg"))
 // Eraser is the Lucide eraser icon.
 var Eraser *ui.SVG = ui.MustParseSVG(embeddedSVG("eraser.svg"))
 
+// Maximize is the Lucide maximize icon.
+var Maximize *ui.SVG = ui.MustParseSVG(embeddedSVG("maximize.svg"))
+
+// Minimize is the Lucide minimize icon.
+var Minimize *ui.SVG = ui.MustParseSVG(embeddedSVG("minimize.svg"))
+
 // Minus is the Lucide minus icon.
 var Minus *ui.SVG = ui.MustParseSVG(embeddedSVG("minus.svg"))
 
@@ -56,6 +62,8 @@ var registry = map[string]*ui.SVG{
 	"chevron-left.svg":  ChevronLeft,
 	"chevron-right.svg": ChevronRight,
 	"eraser.svg":        Eraser,
+	"maximize.svg":      Maximize,
+	"minimize.svg":      Minimize,
 	"minus.svg":         Minus,
 	"pause.svg":         Pause,
 	"play.svg":          Play,

@@ -22,9 +22,9 @@ type cameraAnimation struct {
 	ctx   *ui.Context
 }
 
-// Animating reports whether a Fit or Reset camera animation is currently
-// running. It reads a signal, so it can be passed directly to Disabled, for
-// example Disabled(component.Animating).
+// Animating reports whether a Fit, Reset, or animated zoom camera animation is
+// currently running. It reads a signal, so it can be passed directly to
+// Disabled, for example Disabled(component.Animating).
 func (c *Component) Animating() bool {
 	return c.animating.Get() && !c.isClosed()
 }

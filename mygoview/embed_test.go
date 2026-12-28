@@ -442,11 +442,12 @@ func TestEmbedMinimalBoundary(t *testing.T) {
 	settleLatest(t, tt, onlyPresenter(t, c))
 
 	wantButtons := map[string]int{
-		"Reset view":      1,
-		"Fit Camera":      1,
-		"Clear Selection": 1,
-		"Zoom in":         1,
-		"Zoom out":        1,
+		"Reset view":       1,
+		"Fit Camera":       1,
+		"Clear Selection":  1,
+		"Enter fullscreen": 1,
+		"Zoom in":          1,
+		"Zoom out":         1,
 	}
 	buttons := 0
 	for _, info := range tt.AccessAll() {
@@ -463,8 +464,8 @@ func TestEmbedMinimalBoundary(t *testing.T) {
 			t.Fatalf("minimal Component button %q remaining count = %d, total buttons=%d access=%+v", name, rem, buttons, tt.AccessAll())
 		}
 	}
-	if buttons != 5 {
-		t.Fatalf("minimal Component button count = %d, want 5 viewport icon buttons", buttons)
+	if buttons != 6 {
+		t.Fatalf("minimal Component button count = %d, want 6 viewport icon buttons", buttons)
 	}
 	for _, text := range []string{"Ball and Stick", "Wireframe", "CPK", "Supercell:", "Structure:", "Representation:"} {
 		if tt.HasText(text) {
@@ -477,7 +478,7 @@ func TestEmbedMinimalBoundary(t *testing.T) {
 	if bw, bh := onlyPresenter(t, c).bitmap.Size(); bw != 480 || bh != 320 {
 		t.Fatalf("bitmap physical size = %dx%d, want 480x320", bw, bh)
 	}
-	for _, name := range []string{"Reset view", "Fit Camera", "Clear Selection", "Zoom in", "Zoom out"} {
+	for _, name := range []string{"Reset view", "Fit Camera", "Clear Selection", "Enter fullscreen", "Zoom in", "Zoom out"} {
 		btnInfo, ok := tt.AccessByRole(ui.RoleButton, name)
 		if !ok || btnInfo.Bounds.W > 40 {
 			t.Fatalf("%s icon button info = %+v, ok=%v", name, btnInfo, ok)
