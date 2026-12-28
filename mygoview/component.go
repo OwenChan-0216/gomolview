@@ -234,7 +234,7 @@ func (p *presenter) overlayChildren() {
 		style.Gap(viewportOverlayGapDIP),
 	).PassThrough(true).Children(func() {
 		p.overlayIconButton("Reset view", "reset-view", icons.RotateCcw, p.resetView)
-		p.overlayIconButton("Fit Camera", "fit-camera", icons.Scan, p.fitView)
+		p.overlayIconButton("Fit Camera", "fit-camera", icons.Focus, p.fitView)
 		p.overlayIconButton("Clear Selection", "clear-selection", icons.Eraser, p.clearSelection)
 		p.overlayFullScreenButton()
 	})

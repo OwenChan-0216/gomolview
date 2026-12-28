@@ -43,8 +43,8 @@ var Plus *ui.SVG = ui.MustParseSVG(embeddedSVG("plus.svg"))
 // RotateCcw is the Lucide rotate-ccw icon.
 var RotateCcw *ui.SVG = ui.MustParseSVG(embeddedSVG("rotate-ccw.svg"))
 
-// Scan is the Lucide scan icon.
-var Scan *ui.SVG = ui.MustParseSVG(embeddedSVG("scan.svg"))
+// Focus is the Lucide focus icon.
+var Focus *ui.SVG = ui.MustParseSVG(embeddedSVG("focus.svg"))
 
 // Square is the Lucide square icon.
 var Square *ui.SVG = ui.MustParseSVG(embeddedSVG("square.svg"))
@@ -69,7 +69,7 @@ var registry = map[string]*ui.SVG{
 	"play.svg":          Play,
 	"plus.svg":          Plus,
 	"rotate-ccw.svg":    RotateCcw,
-	"scan.svg":          Scan,
+	"focus.svg":         Focus,
 	"square.svg":        Square,
 	"zoom-in.svg":       ZoomIn,
 	"zoom-out.svg":      ZoomOut,
