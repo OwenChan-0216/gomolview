@@ -228,6 +228,9 @@ func TestCameraAnimationLocksInputsControlsAndOverlaps(t *testing.T) {
 			t.Fatal("arrow key handled during animation")
 		}
 		p.resetView()
+		p.fitView()
+		p.clearSelection()
+		p.zoomBy(-120)
 		if p.pressed || p.dragging || p.interacting {
 			t.Fatal("pointer/interactive state changed during animation lock")
 		}
@@ -246,17 +249,22 @@ func TestCameraAnimationLocksInputsControlsAndOverlaps(t *testing.T) {
 		t.Fatalf("locked handlers or overlap requests moved camera: %+v -> %+v", midCam, s.Snapshot().Camera)
 	}
 
-	for _, name := range []string{"CPK", "Wireframe", "Ball and Stick", "+", "Fit Camera", "Clear Selection", "Timeline Seek"} {
+	for _, name := range []string{"CPK", "Wireframe", "Ball and Stick", "+", "Timeline Seek"} {
 		info, ok := tt.AccessByRole(ui.RoleButton, name)
 		if !ok || !info.Disabled {
-			t.Fatalf("button %q not Disabled during animation: %+v found=%v", name, info, ok)
+			t.Fatalf("control button %q not Disabled during animation: %+v found=%v", name, info, ok)
 		}
 	}
-	_ = tt.Click("CPK")
-	_ = tt.Click("+")
-	_ = tt.Click("Fit Camera")
-	_ = tt.Click("Clear Selection")
-	_ = tt.Click("Timeline Seek")
+	// Viewport overlay buttons keep focus during the lock (so arrow pan works
+	// after a click) and ignore activation through their handlers instead.
+	for _, name := range []string{"Fit Camera", "Clear Selection", "Reset view", "Zoom in", "Zoom out"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, name); !ok {
+			t.Fatalf("viewport button %q missing from accessibility tree during animation", name)
+		}
+	}
+	for _, name := range []string{"CPK", "+", "Fit Camera", "Clear Selection", "Reset view", "Zoom in", "Zoom out", "Timeline Seek"} {
+		_ = tt.Click(name)
+	}
 
 	if s.Snapshot().Style.Representation != origRep || s.Summary().Supercell != origSuper {
 		t.Fatalf("representation or supercell changed while locked: %v %v", s.Snapshot().Style.Representation, s.Summary().Supercell)
@@ -282,7 +290,7 @@ func TestCameraAnimationLocksInputsControlsAndOverlaps(t *testing.T) {
 		t.Fatal("selection not preserved after animation")
 	}
 
-	for _, name := range []string{"Fit Camera", "Clear Selection", "CPK", "Timeline Seek"} {
+	for _, name := range []string{"CPK", "Timeline Seek"} {
 		info, ok := tt.AccessByRole(ui.RoleButton, name)
 		if !ok || info.Disabled {
 			t.Fatalf("button %q still Disabled after animation: %+v found=%v", name, info, ok)

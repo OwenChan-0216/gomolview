@@ -107,16 +107,29 @@ func New(opts Options) (*Component, error) {
 
 // View builds a native ui.Bitmap-backed element in the current MyGo view
 // context and mounts a presenter for it. The element is the minimal embedded
-// viewport: it renders only the chemical scene plus two small in-viewport
-// overlays — an icon-only Reset view button (with accessible name and tooltip
-// "Reset view") in the top-right corner and a measurement summary (distance,
+// viewport: it renders the chemical scene plus small in-viewport overlays:
+// a vertical icon-only button group in the top-right corner (Reset view, Fit
+// Camera, Clear Selection), a vertical icon-only button group in the
+// bottom-right corner (Zoom in, Zoom out), and a measurement summary (distance,
 // angle, or dihedral of the most recent 2, 3, or 4 selected atoms) in the
-// bottom-left. Reset view animates the camera to its default hard-reset
-// orientation and fitted zoom (immediately with Reduce Motion) while keeping
-// structure, representation, and selection.
+// bottom-left. Each overlay button is 28x28 DIP with an accessible name, tooltip,
+// key, and Lucide icon; all five ignore clicks and handler calls while a camera
+// animation is running, without losing keyboard focus.
+//
+// Reset view animates the camera to its default hard-reset orientation and
+// fitted zoom (immediately with Reduce Motion) while keeping structure,
+// representation, and selection. Fit Camera animates a viewport-aware fit that
+// preserves viewing direction and selection. Clear Selection clears the atom
+// selection without moving the camera. Zoom in and Zoom out scale orthographic
+// OrthoHeight by exp(∓0.24) per click (equivalent to wheel scrollDY ∓120) without
+// moving Target or the viewing direction, rendering at interactive pixel budget
+// and restoring full quality after idle. Viewport button clicks never reach
+// canvas picking or OnClick.
+//
 // Application chrome such as representation buttons, supercell controls,
-// sidebars, and structure summaries belongs to Controls or the host shell and
-// is not added here.
+// structure summaries, and trajectory/vibration controls belongs to Controls,
+// TimelineControls, or the host shell (typically in a side panel) and is not
+// added here.
 //
 // Mouse wheel zooms, primary-button drag orbits, Shift+drag or arrow keys pan,
 // a plain click replaces the atom selection, and Ctrl+click toggles it.
@@ -168,23 +181,36 @@ func (c *Component) View() ui.Element {
 	return el
 }
 
+const (
+	viewportOverlayMarginDIP = 8
+	viewportOverlayGapDIP    = 6
+	viewportButtonSizeDIP    = 28
+)
+
 func (p *presenter) overlayChildren() {
-	ui.Button("").Label("Reset view").Tooltip("Reset view").Key("reset-view").Style(
+	ui.Column().Style(
 		style.Position(style.Absolute),
-		style.Top(8),
-		style.Right(8),
-		style.Width(28),
-		style.Height(28),
-		style.Padding(4),
-		style.Radius(6),
-		style.Background(style.RGBA(0, 0, 0, 0.62)),
-		style.BorderColor(style.RGBA(255, 255, 255, 0.24)),
-		style.TextColor(style.RGB(235, 238, 245)),
-		style.Hover(style.Background(style.RGBA(0, 0, 0, 0.82))),
-	).OnClick(func() {
-		p.resetView()
-	}).Children(func() {
-		ui.Icon(icons.RotateCcw).Style(style.Width(16), style.Height(16))
+		style.Top(viewportOverlayMarginDIP),
+		style.Right(viewportOverlayMarginDIP),
+		style.Gap(viewportOverlayGapDIP),
+	).PassThrough(true).Children(func() {
+		p.overlayIconButton("Reset view", "reset-view", icons.RotateCcw, p.resetView)
+		p.overlayIconButton("Fit Camera", "fit-camera", icons.Scan, p.fitView)
+		p.overlayIconButton("Clear Selection", "clear-selection", icons.Eraser, p.clearSelection)
+	})
+
+	ui.Column().Style(
+		style.Position(style.Absolute),
+		style.Right(viewportOverlayMarginDIP),
+		style.Bottom(viewportOverlayMarginDIP),
+		style.Gap(viewportOverlayGapDIP),
+	).PassThrough(true).Children(func() {
+		p.overlayIconButton("Zoom in", "zoom-in", icons.ZoomIn, func() {
+			p.zoomBy(-zoomButtonScrollStep)
+		})
+		p.overlayIconButton("Zoom out", "zoom-out", icons.ZoomOut, func() {
+			p.zoomBy(zoomButtonScrollStep)
+		})
 	})
 
 	ui.Show(func() bool { return p.measurementText() != "" }, func() {
@@ -204,8 +230,24 @@ func (p *presenter) overlayChildren() {
 	})
 }
 
+func (p *presenter) overlayIconButton(label, key string, icon *ui.SVG, onClick func()) ui.Element {
+	return ui.Button("").Label(label).Tooltip(label).Key(key).Style(
+		style.Width(viewportButtonSizeDIP),
+		style.Height(viewportButtonSizeDIP),
+		style.Shrink(0),
+		style.Padding(4),
+		style.Radius(6),
+		style.Background(style.RGBA(0, 0, 0, 0.62)),
+		style.BorderColor(style.RGBA(255, 255, 255, 0.24)),
+		style.TextColor(style.RGB(235, 238, 245)),
+		style.Hover(style.Background(style.RGBA(0, 0, 0, 0.82))),
+	).OnClick(onClick).Children(func() {
+		ui.Icon(icon).Style(style.Width(16), style.Height(16))
+	})
+}
+
 func (p *presenter) resetView() {
-	if p.owner.isAnimating() {
+	if p.owner.isAnimating() || p.stopped() {
 		return
 	}
 	p.resetPointer()
@@ -215,6 +257,47 @@ func (p *presenter) resetView() {
 		p.idleCancel = nil
 	}
 	p.owner.ResetCamera()
+}
+
+func (p *presenter) fitView() {
+	if p.owner.isAnimating() || p.stopped() {
+		return
+	}
+	p.resetPointer()
+	p.interacting = false
+	if p.idleCancel != nil {
+		p.idleCancel()
+		p.idleCancel = nil
+	}
+	p.owner.FitCamera()
+	p.owner.notifyChangedMain()
+}
+
+func (p *presenter) clearSelection() {
+	if p.owner.isAnimating() || p.stopped() {
+		return
+	}
+	p.session.ClearSelection()
+	for _, m := range p.owner.mountsSnapshot() {
+		m.requestFrame()
+	}
+	p.owner.notifyChangedMain()
+}
+
+func (p *presenter) zoomBy(scrollDY float32) {
+	if p.owner.isAnimating() || p.stopped() {
+		return
+	}
+	cam := zoomCamera(p.session.Snapshot().Camera, scrollDY)
+	p.session.SetCamera(cam)
+	p.noteInteractiveInput()
+	p.requestInteractiveFrame()
+}
+
+func (p *presenter) stopped() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.closed
 }
 
 // viewportDIP returns the DIP width and height of a mounted viewport for

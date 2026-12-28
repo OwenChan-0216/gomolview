@@ -28,8 +28,10 @@ type ControlsOptions struct {
 }
 
 // Controls is a MyGo control panel for representation, uniform supercell
-// replication, camera fitting, selection clearing, structure and selection
-// summaries, and selected atom properties. Handlers run on the main thread.
+// replication, structure and selection summaries, and selected atom
+// properties. Handlers run on the main thread. Camera reset/fit, selection
+// clearing, and zoom controls live in Component's viewport overlay and are
+// not duplicated here.
 type Controls struct {
 	session   *viewer.Session
 	component *Component
@@ -98,18 +100,6 @@ func (c *Controls) View() ui.Element {
 				c.stepSupercell(1)
 			}).Children(func() {
 				toolbarIcon(icons.Plus)
-			})
-		})
-		ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
-			ui.Button("").Label("Fit Camera").Tooltip("Fit Camera").Key("controls-fit-camera").Style(toolbarIconButtonStyle()).Disabled(c.component.Animating).OnClick(func() {
-				c.fitCamera()
-			}).Children(func() {
-				toolbarIcon(icons.Scan)
-			})
-			ui.Button("").Label("Clear Selection").Tooltip("Clear Selection").Key("controls-clear-selection").Style(toolbarIconButtonStyle()).Disabled(c.component.Animating).OnClick(func() {
-				c.clearSelection()
-			}).Children(func() {
-				toolbarIcon(icons.Eraser)
 			})
 		})
 		ui.Text(func() string {

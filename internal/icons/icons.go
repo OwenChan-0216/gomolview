@@ -43,6 +43,12 @@ var Scan *ui.SVG = ui.MustParseSVG(embeddedSVG("scan.svg"))
 // Square is the Lucide square icon.
 var Square *ui.SVG = ui.MustParseSVG(embeddedSVG("square.svg"))
 
+// ZoomIn is the Lucide zoom-in icon.
+var ZoomIn *ui.SVG = ui.MustParseSVG(embeddedSVG("zoom-in.svg"))
+
+// ZoomOut is the Lucide zoom-out icon.
+var ZoomOut *ui.SVG = ui.MustParseSVG(embeddedSVG("zoom-out.svg"))
+
 // registry maps SVG file names under svg/ to their parsed icons. It is the
 // only registration point for icons in this package.
 var registry = map[string]*ui.SVG{
@@ -57,6 +63,8 @@ var registry = map[string]*ui.SVG{
 	"rotate-ccw.svg":    RotateCcw,
 	"scan.svg":          Scan,
 	"square.svg":        Square,
+	"zoom-in.svg":       ZoomIn,
+	"zoom-out.svg":      ZoomOut,
 }
 
 func embeddedSVG(name string) []byte {

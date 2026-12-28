@@ -107,16 +107,24 @@ func TestShellLayoutCompositionResizeAndToggle(t *testing.T) {
 	if !tt.HasText("Drag: orbit") {
 		t.Fatal("sidebar lost operation help text")
 	}
-	// Duplicate left-side summary and Fit camera are gone: each lives once in
-	// the right-hand Controls, and Reset view is an icon button in the viewport.
-	if got := countButtonNamed(tt, "Fit Camera"); got != 1 {
-		t.Fatalf("Fit Camera button count = %d, want 1", got)
+	// Reset/Fit/Clear and Zoom buttons live once in the viewport overlay; Fit
+	// and Clear are not duplicated in the right-hand Controls panel.
+	for _, name := range []string{"Fit Camera", "Clear Selection", "Reset view", "Zoom in", "Zoom out"} {
+		if got := countButtonNamed(tt, name); got != 1 {
+			t.Fatalf("%s button count = %d, want 1 in viewport", name, got)
+		}
 	}
 	if got := countButtonNamed(tt, "Fit camera"); got != 0 {
 		t.Fatalf("duplicate lowercase Fit camera button count = %d, want 0", got)
 	}
-	if got := countButtonNamed(tt, "Reset view"); got != 1 {
-		t.Fatalf("Reset view icon button count = %d, want 1", got)
+	if fitInfo, ok := tt.AccessByRole(ui.RoleButton, "Fit Camera"); !ok {
+		t.Fatal("Fit Camera button missing")
+	} else {
+		vp := els.viewport.Bounds()
+		b := fitInfo.Bounds
+		if b.X < vp.X || b.X+b.W > vp.X+vp.W || b.Y < vp.Y || b.Y+b.H > vp.Y+vp.H {
+			t.Fatalf("Fit Camera button %+v outside viewport %+v", b, vp)
+		}
 	}
 	if tt.HasExactText("Structure") || tt.HasText("Atoms:") || tt.HasText("Bonds:") || tt.HasText("Periodic:") {
 		t.Fatalf("left sidebar still shows duplicate structure summary: %v", tt.Texts())
@@ -138,6 +146,9 @@ func TestShellLayoutCompositionResizeAndToggle(t *testing.T) {
 		t.Fatal("controls panel still valid after hiding")
 	}
 	assertRectNear(t, "full-center viewport", els.viewport.Bounds(), sidebarWidth, 0, 960-sidebarWidth, 600)
+	if got := countButtonNamed(tt, "Fit Camera"); got != 1 {
+		t.Fatalf("Fit Camera count after hiding right panel = %d, want 1 in viewport", got)
+	}
 
 	if err := tt.Click("Show controls"); err != nil {
 		t.Fatal(err)
@@ -148,6 +159,9 @@ func TestShellLayoutCompositionResizeAndToggle(t *testing.T) {
 	}
 	assertRectNear(t, "restored viewport", els.viewport.Bounds(), sidebarWidth, 0, 960-sidebarWidth-controlsSidebarSize, 600)
 	assertRectNear(t, "restored controls", els.controlsPanel.Bounds(), 960-controlsSidebarSize, 0, controlsSidebarSize, 600)
+	if got := countButtonNamed(tt, "Fit Camera"); got != 1 {
+		t.Fatalf("Fit Camera count after re-showing right panel = %d, want 1", got)
+	}
 }
 
 func TestShellLayoutInitiallyHiddenAndFitCamera(t *testing.T) {
@@ -162,19 +176,24 @@ func TestShellLayoutInitiallyHiddenAndFitCamera(t *testing.T) {
 		t.Fatal("Show controls checkbox should be unchecked initially")
 	}
 	assertRectNear(t, "viewport without controls", els.viewport.Bounds(), sidebarWidth, 0, 900-sidebarWidth, 600)
-	if countButtonNamed(tt, "Fit Camera") != 0 || countButtonNamed(tt, "Fit camera") != 0 {
-		t.Fatal("hidden controls panel should expose no Fit button")
+	// Fit/Clear live on the viewport, so hiding the right Controls panel keeps
+	// them available exactly once and never introduces duplicates.
+	for _, name := range []string{"Fit Camera", "Clear Selection", "Reset view", "Zoom in", "Zoom out"} {
+		if countButtonNamed(tt, name) != 1 || countButtonNamed(tt, "Fit camera") != 0 {
+			t.Fatalf("viewport button %q missing or duplicated with hidden controls panel", name)
+		}
 	}
-	if countButtonNamed(tt, "Reset view") != 1 || countTextsContaining(tt, "Structure:") != 0 {
-		t.Fatal("hidden shell should have only viewport Reset button and no structure summary")
+	if countTextsContaining(tt, "Structure:") != 0 {
+		t.Fatal("hidden shell should have no structure summary")
 	}
 
 	if err := tt.Click("Show controls"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if countButtonNamed(tt, "Fit Camera") != 1 || countButtonNamed(tt, "Fit camera") != 0 {
-		t.Fatalf("shown shell Fit buttons mismatch: Fit Camera=%d Fit camera=%d", countButtonNamed(tt, "Fit Camera"), countButtonNamed(tt, "Fit camera"))
+	if countButtonNamed(tt, "Fit Camera") != 1 || countButtonNamed(tt, "Clear Selection") != 1 || countButtonNamed(tt, "Fit camera") != 0 {
+		t.Fatalf("shown shell Fit/Clear buttons duplicated or missing: Fit Camera=%d Clear Selection=%d",
+			countButtonNamed(tt, "Fit Camera"), countButtonNamed(tt, "Clear Selection"))
 	}
 	if countTextsContaining(tt, "Structure:") != 1 {
 		t.Fatalf("structure summary count after showing controls = %d, want 1", countTextsContaining(tt, "Structure:"))

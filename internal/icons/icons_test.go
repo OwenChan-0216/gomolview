@@ -95,6 +95,12 @@ func TestIconRegistry(t *testing.T) {
 	if registry["rotate-ccw.svg"] != RotateCcw || RotateCcw == nil {
 		t.Error(`registry["rotate-ccw.svg"] must map to the exported RotateCcw icon`)
 	}
+	if registry["zoom-in.svg"] != ZoomIn || ZoomIn == nil {
+		t.Error(`registry["zoom-in.svg"] must map to the exported ZoomIn icon`)
+	}
+	if registry["zoom-out.svg"] != ZoomOut || ZoomOut == nil {
+		t.Error(`registry["zoom-out.svg"] must map to the exported ZoomOut icon`)
+	}
 }
 
 func collectSVGFiles(t *testing.T) []string {

@@ -106,16 +106,36 @@ func TestIconOnlyInkHelperCatchesVisibleTextButton(t *testing.T) {
 
 func TestControlsIconButtonsAccessibilityAndLabels(t *testing.T) {
 	s := newControlsFixture(t, true, 2)
-	_, _, _, tt, _ := mountControlsAndCanvas(t, s)
+	_, _, ctls, tt, _ := mountControlsAndCanvas(t, s)
 
 	for _, tc := range [][2]string{
 		{"-", "Decrease supercell"},
 		{"+", "Increase supercell"},
-		{"Fit Camera", "Fit Camera"},
-		{"Clear Selection", "Clear Selection"},
 	} {
 		assertIconButton(t, tt, tc[0], tc[1])
 		assertIconOnlyInk(t, tt, tc[0])
+	}
+	// Fit Camera and Clear Selection live once in the viewport overlay and are
+	// not duplicated inside Controls.
+	for _, name := range []string{"Fit Camera", "Clear Selection"} {
+		assertIconButton(t, tt, name, name)
+		assertIconOnlyInk(t, tt, name)
+		n := 0
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == name {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("combined viewport+Controls %q button count = %d, want 1", name, n)
+		}
+	}
+	ttOnly := ui.NewTester(func() { ctls.View() }, 320, 400)
+	defer ttOnly.Close()
+	for _, info := range ttOnly.AccessAll() {
+		if info.Role == ui.RoleButton && (info.Name == "Fit Camera" || info.Name == "Clear Selection") {
+			t.Fatalf("Controls-only tree still has %q button", info.Name)
+		}
 	}
 	for _, label := range []string{"Ball and Stick", "Wireframe", "CPK"} {
 		if !tt.HasExactText(label) {

@@ -27,6 +27,8 @@ be created inside views, never at package initialization.
 | `rotate-ccw.svg` | `https://github.com/lucide-icons/lucide/blob/1.96.0/icons/rotate-ccw.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/92e9f3192b35c5ef10375626234e68bf29afde52/icons/rotate-ccw.svg` | `622685386ab4017eabfde01cd74550a20b1924df233b353f73b6b155371f2afd` |
 | `scan.svg` | `https://github.com/lucide-icons/lucide/blob/1.96.0/icons/scan.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/92e9f3192b35c5ef10375626234e68bf29afde52/icons/scan.svg` | `c77f0e634b2451a14a262a59b61d75bbcea3994b16eeba1f5753e86b33282a4d` |
 | `square.svg` | `https://github.com/lucide-icons/lucide/blob/1.96.0/icons/square.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/92e9f3192b35c5ef10375626234e68bf29afde52/icons/square.svg` | `bd979354f0ab184b95cecf03eedefe40c2dc65830ac6d7e60017b2b25a354acb` |
+| `zoom-in.svg` | `https://github.com/lucide-icons/lucide/blob/1.96.0/icons/zoom-in.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/92e9f3192b35c5ef10375626234e68bf29afde52/icons/zoom-in.svg` | `91206ae20013e2c84f2f5d09db5a7200f11698a84fc4e857b06fab2ce7c933f1` |
+| `zoom-out.svg` | `https://github.com/lucide-icons/lucide/blob/1.96.0/icons/zoom-out.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/92e9f3192b35c5ef10375626234e68bf29afde52/icons/zoom-out.svg` | `28e7849b55bb9b34cb24be83b4e8ef58f2ae164fc451fbd60e026bfb507d2921` |
 
 When adding or upgrading an icon, download the unmodified file from the pinned
 commit URL above, verify its SHA-256 against the upstream file, and run
@@ -69,6 +71,6 @@ reproduced verbatim in [`LICENSE`](./LICENSE) from commit
 
 Most icons here (`audio-lines`, `eraser`, `pause`, `play`, `rotate-ccw`, `scan`)
 are native Lucide artwork under the ISC License; `chevron-left`, `chevron-right`,
-`minus`, `plus`, and `square` are in Lucide's Feather-derived icon list and are
-also covered by the MIT notice reproduced in `LICENSE`. Keep `LICENSE` with this
+`minus`, `plus`, `square`, `zoom-in`, and `zoom-out` are in Lucide's Feather-derived
+icon list and are also covered by the MIT notice reproduced in `LICENSE`. Keep `LICENSE` with this
 package and ensure it is included in redistributions that ship these icons.

@@ -7,10 +7,11 @@ import (
 )
 
 const (
-	radiansPerDIP = 0.01
-	wheelZoomRate = 0.002
-	minZoomSpan   = 1e-3
-	maxZoomSpan   = 1e6
+	radiansPerDIP        = 0.01
+	wheelZoomRate        = 0.002
+	minZoomSpan          = 1e-3
+	maxZoomSpan          = 1e6
+	zoomButtonScrollStep = 120
 )
 
 type vec3 [3]float64

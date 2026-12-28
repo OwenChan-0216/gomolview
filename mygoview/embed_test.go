@@ -213,7 +213,7 @@ func TestEmbedCtrlMultiSelectAndMeasurementOverlay(t *testing.T) {
 	defer c.Close()
 
 	var el ui.Element
-	tt := ui.NewTester(func() { el = c.View() }, 200, 160)
+	tt := ui.NewTester(func() { el = c.View() }, 480, 320)
 	defer tt.Close()
 	tt.SetScale(2)
 	p := onlyPresenter(t, c)
@@ -222,8 +222,9 @@ func TestEmbedCtrlMultiSelectAndMeasurementOverlay(t *testing.T) {
 	p.measurer = meas
 
 	elRect := el.Bounds()
-	// Column centers for 5 columns across 200 local DIPs: 20, 60, 100, 140, 180.
-	colX := []float32{20, 60, 100, 140, 180}
+	// Column centers for 5 columns across 480 local DIPs, clear of the right-side
+	// overlay button groups: 48, 144, 240, 336, 432.
+	colX := []float32{48, 144, 240, 336, 432}
 
 	// Plain click on atom 1 replaces any prior selection with just atom 1.
 	s.SelectAtoms(viewer.SelectionReplace, []chem.AtomOccurrence{occs[3]})
@@ -234,8 +235,8 @@ func TestEmbedCtrlMultiSelectAndMeasurementOverlay(t *testing.T) {
 		t.Fatalf("measurement shown for 1 atom: %v", tt.Texts())
 	}
 	gotPick := pick.lastCall(t)
-	if gotPick.width != 400 || gotPick.height != 320 || gotPick.x != 40 {
-		t.Fatalf("DPR 2 pick call = %+v, want 400x320 at physical x=40", gotPick)
+	if gotPick.width != 960 || gotPick.height != 640 || gotPick.x != 96 {
+		t.Fatalf("DPR 2 pick call = %+v, want 960x640 at physical x=96", gotPick)
 	}
 
 	// Ctrl+click builds selection 2, 3, 4, 5 and shows matching measurements.
@@ -307,10 +308,10 @@ func TestEmbedCtrlMultiSelectAndMeasurementOverlay(t *testing.T) {
 		t.Fatalf("could not find overlay text %q in %v", wantDist, tt.Texts())
 	}
 	img := tt.Image()
-	if img == nil || img.Bounds().Dx() != 400 || img.Bounds().Dy() != 320 {
-		t.Fatalf("tester image bounds = %v, want 400x320", img.Bounds())
+	if img == nil || img.Bounds().Dx() != 960 || img.Bounds().Dy() != 640 {
+		t.Fatalf("tester image bounds = %v, want 960x640", img.Bounds())
 	}
-	center := img.RGBAAt(200, 160)
+	center := img.RGBAAt(480, 320)
 	hudX := int(math.Round(float64(text.X-4) * 2))
 	hudY := int(math.Round(float64(text.Y+text.H/2) * 2))
 	if hudX < 0 || hudY < 0 || hudX >= img.Bounds().Dx() || hudY >= img.Bounds().Dy() {
@@ -440,19 +441,32 @@ func TestEmbedMinimalBoundary(t *testing.T) {
 	}, 600, 450)
 	settleLatest(t, tt, onlyPresenter(t, c))
 
+	wantButtons := map[string]int{
+		"Reset view":      1,
+		"Fit Camera":      1,
+		"Clear Selection": 1,
+		"Zoom in":         1,
+		"Zoom out":        1,
+	}
 	buttons := 0
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleButton {
 			buttons++
-			if info.Name != "Reset view" {
+			if _, ok := wantButtons[info.Name]; !ok {
 				t.Fatalf("unexpected button in minimal Component: %q", info.Name)
 			}
+			wantButtons[info.Name]--
 		}
 	}
-	if buttons != 1 {
-		t.Fatalf("minimal Component button count = %d, want only Reset view (1); access=%+v", buttons, tt.AccessAll())
+	for name, rem := range wantButtons {
+		if rem != 0 {
+			t.Fatalf("minimal Component button %q remaining count = %d, total buttons=%d access=%+v", name, rem, buttons, tt.AccessAll())
+		}
 	}
-	for _, text := range []string{"Ball and Stick", "Wireframe", "CPK", "Supercell:", "Structure:", "Representation:", "Fit Camera", "Clear Selection"} {
+	if buttons != 5 {
+		t.Fatalf("minimal Component button count = %d, want 5 viewport icon buttons", buttons)
+	}
+	for _, text := range []string{"Ball and Stick", "Wireframe", "CPK", "Supercell:", "Structure:", "Representation:"} {
 		if tt.HasText(text) {
 			t.Fatalf("minimal Component leaked shell control text %q: %v", text, tt.Texts())
 		}
@@ -463,15 +477,19 @@ func TestEmbedMinimalBoundary(t *testing.T) {
 	if bw, bh := onlyPresenter(t, c).bitmap.Size(); bw != 480 || bh != 320 {
 		t.Fatalf("bitmap physical size = %dx%d, want 480x320", bw, bh)
 	}
-	btnInfo, ok := tt.AccessByRole(ui.RoleButton, "Reset view")
-	if !ok || btnInfo.Bounds.W > 40 {
-		t.Fatalf("Reset view icon button info = %+v, ok=%v", btnInfo, ok)
+	for _, name := range []string{"Reset view", "Fit Camera", "Clear Selection", "Zoom in", "Zoom out"} {
+		btnInfo, ok := tt.AccessByRole(ui.RoleButton, name)
+		if !ok || btnInfo.Bounds.W > 40 {
+			t.Fatalf("%s icon button info = %+v, ok=%v", name, btnInfo, ok)
+		}
+		assertIconOnlyInk(t, tt, name)
 	}
 	if len(tt.Untracked()) != 0 || len(tt.StaticEffects()) != 0 {
 		t.Fatalf("untracked=%v staticEffects=%v", tt.Untracked(), tt.StaticEffects())
 	}
 
-	// Controls remains an opt-in sibling, never part of Component.View.
+	// Controls remains an opt-in sibling, never part of Component.View, and
+	// keeps representation, supercell, and summaries without Fit/Clear buttons.
 	tt.Close()
 	ctls, err := NewControls(ControlsOptions{Session: s, Component: c})
 	if err != nil {
@@ -481,6 +499,11 @@ func TestEmbedMinimalBoundary(t *testing.T) {
 	defer ttShell.Close()
 	if !ttShell.HasText("Ball and Stick") || !ttShell.HasText("Supercell:") {
 		t.Fatalf("explicitly mounted Controls panel did not render shell controls: %v", ttShell.Texts())
+	}
+	for _, info := range ttShell.AccessAll() {
+		if info.Role == ui.RoleButton && (info.Name == "Fit Camera" || info.Name == "Clear Selection") {
+			t.Fatalf("Controls panel still exposes duplicate %q button", info.Name)
+		}
 	}
 }
 
