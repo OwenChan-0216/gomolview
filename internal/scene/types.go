@@ -60,13 +60,18 @@ type Cylinder struct {
 }
 
 // LineSegment is one renderable line with a width in physical pixels.
+// When TwoColor is true, the Start half uses Color and the End half uses
+// ColorB, meeting at the 3D midpoint; otherwise Color applies to the whole
+// segment and ColorB is ignored.
 type LineSegment struct {
-	Start   Vec3
-	End     Vec3
-	Color   Color
-	WidthPx float32
-	Flags   uint32
-	PickID  uint32
+	Start    Vec3
+	End      Vec3
+	Color    Color
+	ColorB   Color
+	WidthPx  float32
+	Flags    uint32
+	PickID   uint32
+	TwoColor bool
 }
 
 // AtomDisplacement is a display offset vector in Angstroms for a base-cell atom.

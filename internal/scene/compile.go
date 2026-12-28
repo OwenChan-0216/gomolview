@@ -15,9 +15,10 @@ const (
 	// RepresentationBallAndStick draws atoms as 30%-van-der-Waals-radius
 	// spheres and bonds as two-color cylinders with ColorA/ColorB halves.
 	RepresentationBallAndStick Representation = iota
-	// RepresentationWireframe draws bonds as LineSegments colored by the From
-	// endpoint element and omits atom spheres. Bond PickTargets are attached
-	// to the lines so bonds remain pickable.
+	// RepresentationWireframe draws bonds as two-color LineSegments with Color
+	// on the From half and ColorB on the To half (TwoColor set) and omits atom
+	// spheres. Bond PickTargets are attached to the lines so bonds remain
+	// pickable.
 	RepresentationWireframe
 	// RepresentationSpaceFilling draws atoms as van der Waals-radius spheres
 	// (the CPK space-filling model) and omits bond cylinders and lines.
@@ -285,12 +286,14 @@ func Compile(structure *chem.Structure, params Params) (*Scene, error) {
 				})
 			case RepresentationWireframe:
 				out.Lines = append(out.Lines, LineSegment{
-					Start:   fromE.center,
-					End:     toE.center,
-					Color:   fromE.color,
-					WidthPx: wireframeLineWidthPx,
-					Flags:   flags,
-					PickID:  pickID,
+					Start:    fromE.center,
+					End:      toE.center,
+					Color:    fromE.color,
+					ColorB:   toE.color,
+					TwoColor: true,
+					WidthPx:  wireframeLineWidthPx,
+					Flags:    flags,
+					PickID:   pickID,
 				})
 			case RepresentationSpaceFilling:
 			}

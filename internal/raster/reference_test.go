@@ -241,7 +241,15 @@ func referenceRay(b refBasis, screenX, screenY float64, o, d [3]float64, iw, ih 
 		halfW := 0.5 * float64(ln.WidthPx) * (float64(iw) / float64(b.physW))
 		if distX*distX+distY*distY <= halfW*halfW {
 			depth := ad + t*(bd-ad)
-			consider(depth, ln.PickID, refPack(ln.Color, 1))
+			col := ln.Color
+			if ln.TwoColor {
+				mid := refMul(refAdd(a, c), 0.5)
+				mx, my, _ := project(mid)
+				if (screenX-mx)*dx+(screenY-my)*dy >= 0 {
+					col = ln.ColorB
+				}
+			}
+			consider(depth, ln.PickID, refPack(col, 1))
 		}
 	}
 	return best

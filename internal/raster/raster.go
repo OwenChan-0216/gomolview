@@ -684,15 +684,21 @@ func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBas
 		if ymin > ymax {
 			continue
 		}
+		paint := linePaint{colA: packColor(ln.Color, 1), twoColor: ln.TwoColor}
+		if ln.TwoColor {
+			paint.colB = packColor(ln.ColorB, 1)
+			s0, e0 := toVec3(ln.Start), toVec3(ln.End)
+			mid := scaleVec(addVec(s0, e0), 0.5)
+			paint.midX, paint.midY, _ = basis.project(mid, iw, ih)
+		}
 		if ln.Flags&scene.FlagSelected != 0 {
-			if err := r.renderSelectedLineRows(ctx, ln, iw, physW, xmin, xmax, ymin, ymax, ax, ay, ad, bx, by, bd); err != nil {
+			if err := r.renderSelectedLineRows(ctx, ln.WidthPx, paint, iw, physW, xmin, xmax, ymin, ymax, ax, ay, ad, bx, by, bd); err != nil {
 				return err
 			}
 			continue
 		}
 		dx, dy := bx-ax, by-ay
 		segLen2 := dx*dx + dy*dy
-		col := packColor(ln.Color, 1)
 		halfW2 := halfW * halfW
 		segLen := math.Sqrt(segLen2)
 		invSegLen2 := 0.0
@@ -730,7 +736,7 @@ func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBas
 				}
 				depth := ad + t*(bd-ad)
 				if float32(depth) < depths[j] {
-					colors[j] = col
+					colors[j] = paint.colorAt(px, py, dx, dy)
 					depths[j] = float32(depth)
 				}
 			}

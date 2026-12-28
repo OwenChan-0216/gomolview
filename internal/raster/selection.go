@@ -210,11 +210,23 @@ func (r *Renderer) renderSelectedCylinderRows(ctx context.Context, cy *scene.Cyl
 	return ctx.Err()
 }
 
-func (r *Renderer) renderSelectedLineRows(ctx context.Context, ln *scene.LineSegment, iw, physW, xmin, xmax, ymin, ymax int, ax, ay, ad, bx, by, bd float64) error {
+type linePaint struct {
+	colA, colB pixel
+	midX, midY float64
+	twoColor   bool
+}
+
+func (p linePaint) colorAt(px, py, dx, dy float64) pixel {
+	if p.twoColor && (px-p.midX)*dx+(py-p.midY)*dy >= 0 {
+		return p.colB
+	}
+	return p.colA
+}
+
+func (r *Renderer) renderSelectedLineRows(ctx context.Context, widthPx float32, paint linePaint, iw, physW, xmin, xmax, ymin, ymax int, ax, ay, ad, bx, by, bd float64) error {
 	dx, dy := bx-ax, by-ay
 	segLen2 := dx*dx + dy*dy
-	col := packColor(ln.Color, 1)
-	halfW := 0.5 * float64(ln.WidthPx) * (float64(iw) / float64(physW))
+	halfW := 0.5 * float64(widthPx) * (float64(iw) / float64(physW))
 	halfW2 := halfW * halfW
 	rimInner2 := halfW2 * selectionLineRimInnerRatio
 	segLen := math.Sqrt(segLen2)
@@ -258,7 +270,7 @@ func (r *Renderer) renderSelectedLineRows(ctx context.Context, ln *scene.LineSeg
 				if dist2 > rimInner2 {
 					weight = selectionLineRimWeight
 				}
-				colors[j] = mixSelectionGold(col, weight)
+				colors[j] = mixSelectionGold(paint.colorAt(px, py, dx, dy), weight)
 				depths[j] = float32(depth)
 			}
 		}
