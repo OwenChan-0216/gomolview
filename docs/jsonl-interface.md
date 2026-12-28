@@ -72,7 +72,7 @@ header  ->  frame (index=0)  ->  frame (index=1) ...  ->  [vibrations]  ->  end 
 | `length` | 是 | `"angstrom"` | 坐标长度单位 Å（埃） |
 | `energy` | 是 | `"hartree"` | 能量单位 Hartree（Eh） |
 | `frequency` | 是 | `"cm^-1"` | 振动频率单位波数 cm^-1 |
-| `gradient` | 否 | `"hartree/bohr"` | `gradientNorm` 单位（Eh/bohr，源程序报告的梯度范数）；缺省同此值 |
+| `gradient` | 否 | `"hartree/bohr"` | `gradientNorm` 与 `maxGradient` 单位（Eh/bohr）；缺省同此值 |
 | `irIntensity` | 否 | `"km/mol"` | `irIntensity` 单位 km/mol；缺省同此值 |
 
 补充：`reducedMass` 的单位在 v1 中固定为原子质量单位 **amu**（不写进 `units`）。
@@ -95,7 +95,8 @@ header  ->  frame (index=0)  ->  frame (index=1) ...  ->  [vibrations]  ->  end 
 | `energy` | float | 否 | 该帧总能量，单位 `units.energy`（v1 为 Hartree） |
 | `converged` | bool | 否 | 优化收敛标志：源优化器是否在此几何下报告收敛；缺省视为 `false`。仅对优化轨迹有收敛语义，普通轨迹快照无特殊含义 |
 | `step` | int | 否 | 源程序的优化步/循环计数（如 `0` 表示初始结构、`1..k` 表示第 1..k 步），`>= 0`。与流内连续 `index` 解耦：某些源会省略中间步，因此显示步数用 `step`，流顺序与数组下标用 `index` |
-| `gradientNorm` | float | 否 | 有限数，`>= 0`，单位 `hartree/bohr`（源程序报告的梯度范数，定义以源为准） |
+| `gradientNorm` | float | 否 | 有限数，`>= 0`，单位 `hartree/bohr`（源程序报告的梯度范数/ RMS 或范数列，定义以源为准；不与 `maxGradient` 混用） |
+| `maxGradient` | float | 否 | 有限数，`>= 0`，单位 `hartree/bohr`（源优化器报告的最大梯度分量绝对值 / 最大梯度判据，如 oxtb landscape 表的 `gmax` 列；与 `gradientNorm` 独立，可只提供其一或都不提供） |
 
 **原子身份不变量**：所有 `frame` 共享 `header.atoms` 的 `N`、顺序、`id`、`element` 与 `label`。任何一帧都不得增减、重排或改换元素。原子的增删或顺序重排**必须开启新 document**（新文件/新流、新 `header` 与新 `docId`），协议不做也不允许解析器做隐式原子匹配（如最近邻匹配或按元素贪心配对）。
 
@@ -197,6 +198,7 @@ multi-ExtXYZ 是多个标准 ExtXYZ 帧的简单拼接，每帧结构为：
 | `frame.step`（若有） | 注释行 `step=<step>` |
 | `frame.converged`（若有） | 注释行 `converged=T` 或 `converged=F`（兼容 `parseExtXYZBool`） |
 | `frame.gradientNorm`（若有） | 注释行 `gradient_norm=<value>`（Eh/bohr） |
+| `frame.maxGradient`（若有） | 注释行 `max_gradient=<value>`（Eh/bohr） |
 | `header` 标识（可选） | 注释行 `doc_id="<docId>"` |
 
 单位注意事项：ASE 等外部工具的 ExtXYZ `energy` 惯例常默认 **eV**，而本协议与示例使用 **Hartree**。显式写入 `energy_unit="hartree"` 可避免单位误读；不支持该键的外部工具只能把 `energy` 当作普通标签，转换说明中必须注明。`chem.ParseExtXYZ` 目前忽略 `energy` 等未识别元数据键，但严格校验注释语法并拒绝重复键，因此所有值须符合其引号/裸值语法（布尔写 `T`/`F`）。

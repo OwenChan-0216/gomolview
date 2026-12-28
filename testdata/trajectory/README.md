@@ -64,8 +64,8 @@ export OMP_NUM_THREADS=2
   - `atomCount = 3`，原子顺序固定为 `O, H, H`：`id` 分别为 `0, 1, 2`，`element` 分别为 `"O", "H", "H"`，`label` 分别为 `"O", "H1", "H2"`（演示 `label` 与元素符号 `element` 可不同）。`charge = 0`，`unpairedElectrons = 0`。
 - `frame`（共 6 帧，`index` 为 0..5，`step` 为 0..5）：
   - 坐标直接取自 `--opt` 写出的 `xtb.trj`（该文件含初始结构 + 5 个优化步共 6 帧，其自带注释标签 `iter: 1..6`）。
-  - `index = 0`（`step = 0`）为初始结构：`energy = -5.070089618521 Eh` 取自 `opt.out` 初始单点 `SUMMARY` 的 `total energy`；该帧省略 `gradientNorm`（初始 SUMMARY 的梯度范数定义与优化迭代表 `gnorm` 列不同，避免混用）。
-  - `index = 1..5`（`step = 1..5`）分别为第 1..5 优化步后的几何：坐标对应 `xtb.trj` 的第 2..6 帧，`energy` 与 `gradientNorm` 分别取自 `opt.out` `convergence history` 表 `iter = 1..5` 行的 `energy` 和 `gnorm`（Eh/bohr）。末帧 `energy` 与 `xtbopt.xyz` 注释行 `energy: -5.070544445714` 完全一致。
+  - `index = 0`（`step = 0`）为初始结构：`energy = -5.070089618521 Eh` 取自 `opt.out` 初始单点 `SUMMARY` 的 `total energy`；该帧省略 `gradientNorm` 与 `maxGradient`（初始 SUMMARY 的梯度定义与优化迭代表不同，避免混用或伪造首帧 `maxGradient`）。
+  - `index = 1..5`（`step = 1..5`）分别为第 1..5 优化步后的几何：坐标对应 `xtb.trj` 的第 2..6 帧，`energy` 与 `gradientNorm` 分别取自 `opt.out` `convergence history` 表 `iter = 1..5` 行的 `energy` 和 `gnorm`（Eh/bohr）；`maxGradient` 取自 `opt.out` 优化迭代表（表头含 `gmax/(Eh/bohr)`）的 `gmax` 列，依次为 `4.394769e-3`、`3.171913e-3`、`2.421719e-3`、`1.335327e-4`、`6.382351e-5` Eh/bohr，与 `gradientNorm` 定义不同、分别保留。末帧 `energy` 与 `xtbopt.xyz` 注释行 `energy: -5.070544445714` 完全一致。
   - `converged`：前 5 帧为 `false`，第 6 帧（`index = 5`）为 `true`（源报告收敛）。
 - `vibrations`：
   - `frameIndex = 5`，挂在最终收敛平衡帧上，频率计算参考几何与该帧 `positions` 完全一致。
@@ -88,8 +88,9 @@ export OMP_NUM_THREADS=2
 
 - 第 1 行：`3`。
 - 末帧第 2 行注释行原文：
-  `Properties=species:S:1:pos:R:3:id:I:1 energy=-5.070544445714 energy_unit="hartree" frame_index=5 step=5 converged=T gradient_norm=9.555944000e-05 has_vibrations=T`
+  `Properties=species:S:1:pos:R:3:id:I:1 energy=-5.070544445714 energy_unit="hartree" frame_index=5 step=5 converged=T gradient_norm=9.555944000e-05 max_gradient=6.382351e-05 has_vibrations=T`
 - 原子行格式：`element x y z id` 对应的列顺序为 `species`（元素符号 `O`/`H`）+ 3 个坐标 + `id`（0/1/2）。`Properties` 声明 `species:S:1:pos:R:3:id:I:1`。
+- `index = 1..5` 注释行额外含 `max_gradient=<value>`（Eh/bohr），第 0 帧省略 `gradient_norm` 与 `max_gradient`。
 - 能量单位显式写为 `energy_unit="hartree"`（避免外部 ASE 风格读取器默认按 eV 解释 `energy`）。`chem.ParseExtXYZ` 本身忽略 `energy` 等未识别元数据键，但会解析 `species`、`pos` 与 `id`（`id` 进入 `Atom.ID`），且不设置晶胞（`Cell == nil`）。
 - 振动未写入 `.xyz`（普通 multi-ExtXYZ 无法表达）：按规范在参考帧 `frame_index=5` 注释行标记 `has_vibrations=T`，导出属有损几何导出；完整振动数据以同目录 `.jsonl` 为准。
 
@@ -101,7 +102,7 @@ export OMP_NUM_THREADS=2
 | 末帧 O–H 键长 / H–O–H 键角 | 0.959283 Å、0.959191 Å / 107.2273°（接近四面体角，符合 GFN2-xTB 水分子平衡结构量级） |
 | 初末总能量 | `-5.070089618521` → `-5.070544445714 Eh` |
 | 优化能量降幅 | `0.000454827193 Eh ≈ 0.2854 kcal/mol`；6 帧能量单调下降（无反升） |
-| 最大梯度收敛情况 | 最终 `max gradient = 6.38e-5 Eh/bohr < 3.0e-4` 阈值，5 步收敛，0 虚频 |
+| 最大梯度收敛情况 | 最终 `maxGradient`（`max gradient` / `gmax`）= `6.382351e-5 Eh/bohr < 3.0e-4` 阈值，5 步收敛，0 虚频 |
 | 6 个刚性模式频率 | 均 `|nu| <= 5.3e-5 cm^-1`，`kind="rigid"` |
 | 3 个内部振动（index 7/8/9）频率 | `1539.639180`、`3642.604564`、`3650.938928 cm^-1`（弯曲、对称伸缩、非对称伸缩） |
 | 内部振动约化质量（amu） | `1.08509420`、`1.04337980`、`1.08440955` |

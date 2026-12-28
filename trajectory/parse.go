@@ -508,6 +508,7 @@ type frameWire struct {
 	Converged    *bool           `json:"converged"`
 	Step         *int            `json:"step"`
 	GradientNorm *float64        `json:"gradientNorm"`
+	MaxGradient  *float64        `json:"maxGradient"`
 }
 
 type vibrationWire struct {
@@ -692,6 +693,13 @@ func parseFrame(ctx context.Context, line []byte, lineNum int, atomCount int, al
 		}
 		f.GradientNorm = *fw.GradientNorm
 		f.HasGradientNorm = true
+	}
+	if fw.MaxGradient != nil {
+		if !finite(*fw.MaxGradient) || *fw.MaxGradient < 0 {
+			return Frame{}, lineErr(lineNum, "maxGradient must be finite and >= 0", ErrNonFiniteNumber)
+		}
+		f.MaxGradient = *fw.MaxGradient
+		f.HasMaxGradient = true
 	}
 	return f, nil
 }

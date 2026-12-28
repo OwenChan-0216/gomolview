@@ -17,7 +17,8 @@ import (
 // written as extra frames; when doc.Vibrations is non-nil the reference frame
 // comment line receives has_vibrations=T and the returned report has
 // DroppedVibrations=true. Coordinates are in Angstroms and energy_unit="hartree"
-// is written alongside every exported energy. Each written frame can be parsed
+// is written alongside every exported energy. Present maxGradient values are
+// written as max_gradient in hartree/bohr. Each written frame can be parsed
 // independently with chem.ParseExtXYZ.
 func WriteExtXYZ(ctx context.Context, w io.Writer, doc *Document) (ExportReport, error) {
 	var report ExportReport
@@ -111,6 +112,13 @@ func writeExtXYZFrame(w *bufio.Writer, docID string, symbols []string, atoms []A
 		}
 		meta.WriteString(" gradient_norm=")
 		meta.WriteString(formatFloat(f.GradientNorm))
+	}
+	if f.HasMaxGradient || f.MaxGradient != 0 {
+		if !finite(f.MaxGradient) || f.MaxGradient < 0 {
+			return fmt.Errorf("%w: maxGradient %v", ErrNonFiniteNumber, f.MaxGradient)
+		}
+		meta.WriteString(" max_gradient=")
+		meta.WriteString(formatFloat(f.MaxGradient))
 	}
 	if docID != "" {
 		meta.WriteString(" doc_id=")

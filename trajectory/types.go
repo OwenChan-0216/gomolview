@@ -149,6 +149,8 @@ type Frame struct {
 	HasStep         bool        `json:"-"`
 	GradientNorm    float64     `json:"gradientNorm,omitempty"`
 	HasGradientNorm bool        `json:"-"`
+	MaxGradient     float64     `json:"maxGradient,omitempty"`
+	HasMaxGradient  bool        `json:"-"`
 }
 
 // Vibrations holds harmonic normal modes referenced to one already-emitted frame.
