@@ -1,0 +1,20 @@
+3
+Properties=species:S:1:pos:R:3:id:I:1 energy=-74.96302313852718 energy_unit="hartree" frame_index=0 step=1 converged=F max_gradient=0.061427758406 doc_id="psi4-h2o-opt-converged-1.3.2"
+O 0 0 0.065638073183 0
+H 0 0.7572 -0.520861926817 1
+H 0 -0.7572 -0.520861926817 2
+3
+Properties=species:S:1:pos:R:3:id:I:1 energy=-74.9657668442534 energy_unit="hartree" frame_index=1 step=2 converged=F max_gradient=0.010316738933 doc_id="psi4-h2o-opt-converged-1.3.2"
+O 0 0 0.072611995951 0
+H 0 0.751472305693 -0.57620253439 1
+H 0 -0.751472305693 -0.57620253439 2
+3
+Properties=species:S:1:pos:R:3:id:I:1 energy=-74.96587154443694 energy_unit="hartree" frame_index=2 step=3 converged=F max_gradient=0.00329678784 doc_id="psi4-h2o-opt-converged-1.3.2"
+O 0 0 0.070828320245 0
+H 0 0.763089456751 -0.56204842048 1
+H 0 -0.763089456751 -0.56204842048 2
+3
+Properties=species:S:1:pos:R:3:id:I:1 energy=-74.96590106584067 energy_unit="hartree" frame_index=3 step=4 converged=T max_gradient=0.000357655091 doc_id="psi4-h2o-opt-converged-1.3.2"
+O 0 0 0.071200378847 0
+H 0 0.757932545822 -0.565000840481 1
+H 0 -0.757932545822 -0.565000840481 2
