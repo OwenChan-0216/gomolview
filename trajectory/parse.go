@@ -474,11 +474,12 @@ type sourceWire struct {
 }
 
 type unitsWire struct {
-	Length      *string `json:"length"`
-	Energy      *string `json:"energy"`
-	Frequency   *string `json:"frequency"`
-	Gradient    *string `json:"gradient"`
-	IRIntensity *string `json:"irIntensity"`
+	Length        *string `json:"length"`
+	Energy        *string `json:"energy"`
+	Frequency     *string `json:"frequency"`
+	Gradient      *string `json:"gradient"`
+	IRIntensity   *string `json:"irIntensity"`
+	RamanActivity *string `json:"ramanActivity"`
 }
 
 type atomWire struct {
@@ -518,12 +519,13 @@ type vibrationWire struct {
 }
 
 type modeWire struct {
-	Index        *int            `json:"index"`
-	Frequency    *float64        `json:"frequency"`
-	Kind         *string         `json:"kind"`
-	Displacement json.RawMessage `json:"displacement"`
-	IRIntensity  *float64        `json:"irIntensity"`
-	ReducedMass  *float64        `json:"reducedMass"`
+	Index         *int            `json:"index"`
+	Frequency     *float64        `json:"frequency"`
+	Kind          *string         `json:"kind"`
+	Displacement  json.RawMessage `json:"displacement"`
+	IRIntensity   *float64        `json:"irIntensity"`
+	RamanActivity *float64        `json:"ramanActivity"`
+	ReducedMass   *float64        `json:"reducedMass"`
 }
 
 type endWire struct {
@@ -561,10 +563,14 @@ func parseHeader(ctx context.Context, line []byte, lineNum int, lim parseLimits)
 	if hw.Units.IRIntensity != nil {
 		irUnit = *hw.Units.IRIntensity
 	}
+	ramanUnit := RamanActivityUnit
+	if hw.Units.RamanActivity != nil {
+		ramanUnit = *hw.Units.RamanActivity
+	}
 	if hw.Units.Length == nil || *hw.Units.Length != "angstrom" ||
 		hw.Units.Energy == nil || *hw.Units.Energy != "hartree" ||
 		hw.Units.Frequency == nil || *hw.Units.Frequency != "cm^-1" ||
-		gradientUnit != "hartree/bohr" || irUnit != "km/mol" {
+		gradientUnit != "hartree/bohr" || irUnit != "km/mol" || ramanUnit != RamanActivityUnit {
 		return Header{}, lineErr(lineNum, "header units must declare length=angstrom, energy=hartree, frequency=cm^-1 and v1 optional units", ErrInvalidUnit)
 	}
 	if hw.AtomCount == nil || *hw.AtomCount < 1 {
@@ -600,11 +606,12 @@ func parseHeader(ctx context.Context, line []byte, lineNum int, lim parseLimits)
 		source.Command = *hw.Source.Command
 	}
 	units := Units{
-		Length:      *hw.Units.Length,
-		Energy:      *hw.Units.Energy,
-		Frequency:   *hw.Units.Frequency,
-		Gradient:    gradientUnit,
-		IRIntensity: irUnit,
+		Length:        *hw.Units.Length,
+		Energy:        *hw.Units.Energy,
+		Frequency:     *hw.Units.Frequency,
+		Gradient:      gradientUnit,
+		IRIntensity:   irUnit,
+		RamanActivity: ramanUnit,
 	}
 	header := Header{
 		Type:      "header",
@@ -806,6 +813,13 @@ func parseVibrations(ctx context.Context, line []byte, lineNum int, doc *Documen
 			}
 			mode.IRIntensity = *mw.IRIntensity
 			mode.HasIRIntensity = true
+		}
+		if mw.RamanActivity != nil {
+			if !finite(*mw.RamanActivity) || *mw.RamanActivity < 0 {
+				return nil, lineErr(lineNum, fmt.Sprintf("mode %d ramanActivity must be finite and >= 0", i), ErrInvalidVibration, ErrNonFiniteNumber)
+			}
+			mode.RamanActivity = *mw.RamanActivity
+			mode.HasRamanActivity = true
 		}
 		if mw.ReducedMass != nil {
 			if !finite(*mw.ReducedMass) || *mw.ReducedMass <= 0 {

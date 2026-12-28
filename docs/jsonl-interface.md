@@ -74,6 +74,7 @@ header  ->  frame (index=0)  ->  frame (index=1) ...  ->  [vibrations]  ->  end 
 | `frequency` | 是 | `"cm^-1"` | 振动频率单位波数 cm^-1 |
 | `gradient` | 否 | `"hartree/bohr"` | `gradientNorm` 与 `maxGradient` 单位（Eh/bohr）；缺省同此值 |
 | `irIntensity` | 否 | `"km/mol"` | `irIntensity` 单位 km/mol；缺省同此值 |
+| `ramanActivity` | 否 | `"angstrom^4/amu"` | `ramanActivity` 单位 Å⁴/amu（Å⁴·amu⁻¹）；缺省同此值 |
 
 补充：`reducedMass` 的单位在 v1 中固定为原子质量单位 **amu**（不写进 `units`）。
 
@@ -117,6 +118,7 @@ header  ->  frame (index=0)  ->  frame (index=1) ...  ->  [vibrations]  ->  end 
 | `kind` | string | 否 | `"vibration"`（默认）或 `"rigid"`（平动/转动等刚性近零模式，显式标记后便于 UI 默认隐藏或折叠） |
 | `displacement` | array | 是 | **长度为 `N` 的数组，每项为 `[dx, dy, dz]` 三个有限浮点数**——即每 mode 恰有 `3N` 个位移标量；向量顺序与 `header.atoms` 一一对应 |
 | `irIntensity` | float | 否 | 红外强度，有限数且 `>= 0`，单位 `units.irIntensity`（默认 `km/mol`） |
+| `ramanActivity` | float | 否 | 拉曼散射活性（Raman activity，非散射截面），有限数且 `>= 0`，单位 `units.ramanActivity`（默认 `"angstrom^4/amu"`，即 Å⁴/amu）；缺省省略时 `HasRamanActivity=false`，显式 `0` 为合法强度零值 |
 | `reducedMass` | float | 否 | 约化质量，有限数且 `> 0`，单位固定 amu |
 
 **位移向量的物理含义（重要）**：
@@ -147,7 +149,7 @@ header  ->  frame (index=0)  ->  frame (index=1) ...  ->  [vibrations]  ->  end 
 | 重复帧 / 跳号帧 / 倒序帧 / 非整数 `index` | 硬协议错误（`ErrNonContiguousFrame`）。解析器立即停止，不重排已收帧、不补齐缺失帧。异步产生的乱序结果应由外部宿主在写入 JSONL 前排序好。 |
 | 帧 `positions` 长度不等于 `atomCount`、内层不是 3 元组、坐标非有限 | 硬协议错误（该行不交付，流终止）。 |
 | 原子增删或重排需求 | 不属于流内可表达事件；生产方必须关闭当前 document（写 `end`）并另起带新 `docId` 的新 document。消费端检测到元素不符也应拒绝。 |
-| `vibrations` 规则违例 | 出现多个 `vibrations`、`frameIndex` 指向未发出的帧、`mode.index` 重复或乱序、`len(modes)` 不在 `1..3N`、或位移/频率/强度/约化质量校验失败：硬协议错误。 |
+| `vibrations` 规则违例 | 出现多个 `vibrations`、`frameIndex` 指向未发出的帧、`mode.index` 重复或乱序、`len(modes)` 不在 `1..3N`、或位移/频率/IR 强度/拉曼活性/约化质量校验失败：硬协议错误。 |
 | `end` 之后还有非空白内容或第二个 `header` | 协议错误（单流单 document）。 |
 | 非有限数（`NaN`/`Infinity` 字面量、`"NaN"` 字符串、`1e999` 溢出） | 拒绝该行，返回数值/协议错误。 |
 
@@ -205,7 +207,7 @@ multi-ExtXYZ 是多个标准 ExtXYZ 帧的简单拼接，每帧结构为：
 
 关于周期信息：v1 无晶胞，注释行不写 `Lattice`，也不写非假 `pbc`（满足 `ParseExtXYZ` 对非周期结构的约束）。
 
-关于振动信息——**普通 multi-ExtXYZ 无法表达振动模式**（频率、位移本征向量、IR 强度、约化质量均无标准位置）：
+关于振动信息——**普通 multi-ExtXYZ 无法表达振动模式**（频率、位移本征向量、IR 强度、Raman activity、约化质量均无标准位置）：
 
 1. 普通 multi-ExtXYZ 导出对 `vibrations` 是**有损的**：只导出几何帧与标量元数据。
 2. **禁止**把每个振动模式编码成额外帧混入 multi-ExtXYZ（那会污染轨迹帧计数与动画插值）。
@@ -223,7 +225,7 @@ multi-ExtXYZ 是多个标准 ExtXYZ 帧的简单拼接，每帧结构为：
 {"type":"header","schema":"gomolview.trajectory/v1","docId":"demo-co-001","title":"CO demo","source":{"program":"xtb","version":"6.8.0"},"units":{"length":"angstrom","energy":"hartree","frequency":"cm^-1"},"atomCount":2,"atoms":[{"id":0,"element":"C","label":"C1"},{"id":1,"element":"O","label":"O1"}]}
 {"type":"frame","index":0,"step":0,"energy":-15.1234,"converged":false,"positions":[[0.0,0.0,0.0],[1.18,0.0,0.0]]}
 {"type":"frame","index":1,"step":1,"energy":-15.2345,"converged":true,"positions":[[0.0,0.0,0.0],[1.13,0.0,0.0]]}
-{"type":"vibrations","frameIndex":1,"modes":[{"index":1,"frequency":2185.3,"kind":"vibration","displacement":[[0.0,0.0,0.0],[-1.0,0.0,0.0]],"irIntensity":48.2,"reducedMass":6.8584}]}
+{"type":"vibrations","frameIndex":1,"modes":[{"index":1,"frequency":2185.3,"kind":"vibration","displacement":[[0.0,0.0,0.0],[-1.0,0.0,0.0]],"irIntensity":48.2,"ramanActivity":36.5,"reducedMass":6.8584}]}
 {"type":"end","frameCount":2,"complete":true}
 ```
 
@@ -239,7 +241,7 @@ multi-ExtXYZ 是多个标准 ExtXYZ 帧的简单拼接，每帧结构为：
 - **原子增减、重排或身份变更**：同 document 内禁止；跨 document 也不做自动原子身份匹配。
 - **MD 专用量与任意逐帧属性**：不含速度（velocities）、时间步（time/fs）、动能/温度专用字段（时间步长、温度等可在宿主侧记录，但不属于 v1 强类型字段），也不含任意嵌套 `properties` map（保持强类型、字段可枚举）。
 - **非平衡帧振动 / 多组振动**：每个 document 至多一个 `vibrations`，且挂在一个参考帧上；不支持每帧各挂一组频率或任意轨迹帧的非简谐光谱。
-- **拉曼活性、退偏比、极化率导数、本征矢复相位/对称投影标签**：未列入 `modes` 字段（`irIntensity`、`reducedMass` 之外需要时由后续版本扩展）。
+- **拉曼退偏比、拉曼散射截面、极化率导数原始张量、本征矢复相位/对称投影标签**：未列入 `modes` 字段（`irIntensity`、`ramanActivity`、`reducedMass` 之外的振动光谱量需要时由后续版本扩展；拉曼活性与红外强度一样由外部 QC 计算后经本协议传入，查看器内部不计算 Hessian、偶极导数或极化率导数）。
 - **多 document 串联、多 `docId` 复用、乱序/并行帧、随机访问索引表**：协议是严格向前的单文档流。
 - **QC 日志解析规则**：xtb/oxtb 输出的正则/表格解析属于外部宿主（chem_pi 等）职责，GoMolView 只消费归一化后的本格式。
 - **Agent 控制面协议**：SessionID/RequestID、ExpectedRev/ModelEpoch 条件写、相机/选择/样式命令、PNG 导出授权目录等属于 Agent 控制 RPC 层（参见 `docs/reference/GoMolView_Development_Plan.md` Phase 5），不在本数据交换格式内。

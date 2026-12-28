@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"time"
 
@@ -76,12 +75,14 @@ type TimelineControls struct {
 	session   *viewer.Session
 	component *Component
 
-	bonds        []chem.PeriodicBond
-	modes        []timelineMode
-	refFrame     int
-	modeValues   []string
-	modeLabels   map[string]string
-	modeByOption map[string]int
+	bonds         []chem.PeriodicBond
+	modes         []timelineMode
+	refFrame      int
+	modeValues    []string
+	modeLabels    map[string]string
+	modeByOption  map[string]int
+	irSpectrum    vibrationSpectrum
+	ramanSpectrum vibrationSpectrum
 
 	framePos  *ui.Signal[float64]
 	playing   *ui.Signal[bool]
@@ -172,7 +173,7 @@ func NewTimelineControls(opts TimelineOptions) (*TimelineControls, error) {
 				})
 			}
 
-			option := "vibmode:" + strconv.Itoa(len(c.modes))
+			option := timelineModeOption(len(c.modes))
 			label := formatModeLabel(m.Index, m.Frequency)
 			irText := formatModeDetails(m)
 			c.modeByOption[option] = len(c.modes)
@@ -186,6 +187,8 @@ func NewTimelineControls(opts TimelineOptions) (*TimelineControls, error) {
 				irText:      irText,
 			})
 		}
+		c.irSpectrum = newVibrationSpectrum(c.modes, vib.Modes, spectrumIR)
+		c.ramanSpectrum = newVibrationSpectrum(c.modes, vib.Modes, spectrumRaman)
 	}
 
 	if bondErr != nil {
@@ -198,6 +201,9 @@ func formatModeDetails(m trajectory.VibrationMode) string {
 	parts := []string{}
 	if m.HasIRIntensity || m.IRIntensity != 0 {
 		parts = append(parts, fmt.Sprintf("IR intensity: %.1f km/mol", m.IRIntensity))
+	}
+	if m.HasRamanActivity || m.RamanActivity != 0 {
+		parts = append(parts, fmt.Sprintf("Raman: %.2f Å⁴/amu", m.RamanActivity))
 	}
 	if m.HasReducedMass || m.ReducedMass != 0 {
 		parts = append(parts, fmt.Sprintf("Reduced mass: %.3f amu", m.ReducedMass))
@@ -323,6 +329,8 @@ func (c *TimelineControls) View() ui.Element {
 		}
 
 		if hasModes {
+			c.vibrationSpectra()
+
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 				ui.Text("Vibration mode").Style(style.Shrink(0))
 				ui.SelectNamed(c.modeValue, c.modeValues, func(v string) string {

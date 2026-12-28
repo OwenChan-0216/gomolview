@@ -7,6 +7,9 @@ import (
 	"github.com/OwenChan-0216/gomolview/chem"
 )
 
+// RamanActivityUnit is the v1 Raman activity unit string (angstrom^4/amu).
+const RamanActivityUnit = "angstrom^4/amu"
+
 // Default parser resource budgets.
 const (
 	DefaultMaxBytes     int64 = 256 << 20
@@ -107,11 +110,12 @@ type Source struct {
 
 // Units declares explicit physical units for header and derived numeric fields.
 type Units struct {
-	Length      string `json:"length"`
-	Energy      string `json:"energy"`
-	Frequency   string `json:"frequency"`
-	Gradient    string `json:"gradient,omitempty"`
-	IRIntensity string `json:"irIntensity,omitempty"`
+	Length        string `json:"length"`
+	Energy        string `json:"energy"`
+	Frequency     string `json:"frequency"`
+	Gradient      string `json:"gradient,omitempty"`
+	IRIntensity   string `json:"irIntensity,omitempty"`
+	RamanActivity string `json:"ramanActivity,omitempty"`
 }
 
 // AtomSpec describes one atom's immutable identity across all frames.
@@ -164,14 +168,16 @@ type Vibrations struct {
 // Displacement components are dimensionless display direction vectors, not
 // equilibrium coordinates. Kind defaults to KindVibration when omitted.
 type VibrationMode struct {
-	Index          int         `json:"index"`
-	Frequency      float64     `json:"frequency"`
-	Kind           string      `json:"kind,omitempty"`
-	Displacement   []chem.Vec3 `json:"displacement"`
-	IRIntensity    float64     `json:"irIntensity,omitempty"`
-	HasIRIntensity bool        `json:"-"`
-	ReducedMass    float64     `json:"reducedMass,omitempty"`
-	HasReducedMass bool        `json:"-"`
+	Index            int         `json:"index"`
+	Frequency        float64     `json:"frequency"`
+	Kind             string      `json:"kind,omitempty"`
+	Displacement     []chem.Vec3 `json:"displacement"`
+	IRIntensity      float64     `json:"irIntensity,omitempty"`
+	HasIRIntensity   bool        `json:"-"`
+	RamanActivity    float64     `json:"ramanActivity,omitempty"`
+	HasRamanActivity bool        `json:"-"`
+	ReducedMass      float64     `json:"reducedMass,omitempty"`
+	HasReducedMass   bool        `json:"-"`
 }
 
 // End is the terminal end record.
