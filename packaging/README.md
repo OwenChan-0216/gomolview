@@ -131,9 +131,6 @@ explicitly **not** claimed as complete):
   OSes (both default and `MYGO_GPU=0` on Linux, on GTK 4.14+ hardware) remain
   pending. Local cross-builds on Linux do not prove macOS/Windows runtime
   behavior or arm64 hardware execution.
-- **Project root `LICENSE`**: absent at repository root. `go-licenses check`
-  reports `no license found` for GoMolView's own packages. The copyright
-  holder must add a project license before public distribution.
 - **Re-audit after symmetry-data changes**: `task/chem-hardening` may introduce
   standard space-group operation tables or external space-group data into
   `chem`. Re-check `THIRD_PARTY_NOTICES` Part II after merging that branch and

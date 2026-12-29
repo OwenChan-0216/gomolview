@@ -23,12 +23,14 @@ across the matrix), in addition to the Go standard library and runtime:
   - golang.org/x/text v0.43.0
   - golang.org/x/image v0.46.0 (linked on linux/amd64 and linux/arm64)
 
-Note on GoMolView's own source: the repository does not yet contain a root
-LICENSE file. This document grants no license to GoMolView's own code; the
-project copyright holder must select and publish a project license before
-distribution. Tool-only modules in go.mod (the golangci-lint dependency tree,
-all marked indirect except the `tool` directive) are build-time static-analysis
-tools only and are not linked into or distributed with GoMolView binaries.
+Note on GoMolView's own source: GoMolView's own source code is licensed under
+the MIT License (Copyright (c) 2026 OwenChan-0216); see the root LICENSE file.
+This document lists third-party licenses and attributions only. Bundled
+third-party components, icons, and data remain under their respective licenses
+stated below or in their accompanying license files. Tool-only modules in
+go.mod (the golangci-lint dependency tree, all marked indirect except the
+`tool` directive) are build-time static-analysis tools only and are not linked
+into or distributed with GoMolView binaries.
 
 
 ================================================================================

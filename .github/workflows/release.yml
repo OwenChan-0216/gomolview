@@ -63,8 +63,9 @@ jobs:
           go build -tags=mygo_nowebview -trimpath -ldflags="-s -w" -o "dist/${executable}" ./cmd/gomolview
 
           cp "dist/${executable}" "stage/${executable}"
+          cp LICENSE stage/LICENSE
           cp THIRD_PARTY_NOTICES stage/THIRD_PARTY_NOTICES
-          members=("$executable" THIRD_PARTY_NOTICES)
+          members=("$executable" LICENSE THIRD_PARTY_NOTICES)
           if [[ "$GOOS" == "linux" ]]; then
             cp packaging/linux/README.txt stage/README.linux.txt
             members+=(README.linux.txt)
