@@ -128,7 +128,7 @@ func TestPickDPRConversionAndDefaultSelection(t *testing.T) {
 	var el ui.Element
 	tt := ui.NewTester(func() {
 		ui.Column().Style(style.Of(style.Width(style.Fill), style.Height(style.Fill), style.Padding(30))).Children(func() {
-			el = c.View().Style(style.Width(200), style.Height(100))
+			el = c.View().Style(style.Width(200), style.Height(100), style.MinWidth(0), style.MinHeight(0))
 		})
 	}, 320, 260)
 	defer tt.Close()
@@ -409,7 +409,7 @@ func TestPickWithRealViewerRendererAutoDetected(t *testing.T) {
 	defer c.Close()
 
 	var el ui.Element
-	tt := ui.NewTester(func() { el = c.View() }, 160, 120)
+	tt := ui.NewTester(func() { el = c.View().Style(style.MinWidth(0), style.MinHeight(0)) }, 160, 120)
 	defer tt.Close()
 	tt.SetScale(2)
 	p := onlyPresenter(t, c)

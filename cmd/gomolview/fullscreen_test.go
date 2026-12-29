@@ -13,10 +13,17 @@ import (
 	"github.com/OwenChan-0216/gomolview/viewer"
 )
 
+type minSizeCall struct {
+	width, height int
+}
+
 type fakeFullscreenWindow struct {
 	full      bool
 	emitOnSet bool
 	calls     []bool
+	minCalls  []minSizeCall
+	minWidth  int
+	minHeight int
 	nextID    int
 	enter     map[int]func()
 	leave     map[int]func()
@@ -41,6 +48,12 @@ func (f *fakeFullscreenWindow) SetFullScreen(v bool) {
 }
 
 func (f *fakeFullscreenWindow) IsFullScreen() bool { return f.full }
+
+func (f *fakeFullscreenWindow) SetMinimumSize(width, height int) {
+	f.minCalls = append(f.minCalls, minSizeCall{width: width, height: height})
+	f.minWidth = width
+	f.minHeight = height
+}
 
 func (f *fakeFullscreenWindow) OnEnterFullScreen(fn func()) func() {
 	f.nextID++

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -23,28 +24,60 @@ type shellElements struct {
 	canvas        ui.Element
 	timeline      *ui.Element
 	controlsPanel *ui.Element
+	showPanel     *ui.Signal[bool]
 }
 
 // fullscreenWindow is the native window surface needed to mirror full-screen
-// state. *mygo.Window implements it directly.
+// state and size limits. *mygo.Window implements it directly.
 type fullscreenWindow interface {
 	SetFullScreen(bool)
 	IsFullScreen() bool
 	OnEnterFullScreen(func()) func()
 	OnLeaveFullScreen(func()) func()
+	SetMinimumSize(width, height int)
+}
+
+func minimumContentSize(fullScreen, showPanel bool) (width, height int) {
+	width = sidebarWidth + int(mygoview.MinViewportWidthDIP)
+	if fullScreen {
+		width = int(mygoview.MinViewportWidthDIP)
+	} else if showPanel {
+		width += controlsSidebarSize
+	}
+	return width, int(mygoview.MinViewportHeightDIP)
+}
+
+func windowOptions(title string, width, height int, showControls bool, background [4]float32, content mygo.Content) mygo.WindowOptions {
+	minWidth, minHeight := minimumContentSize(false, showControls)
+	return mygo.WindowOptions{
+		Title:           title,
+		Width:           width,
+		Height:          height,
+		UseContentSize:  true,
+		MinWidth:        minWidth,
+		MinHeight:       minHeight,
+		BackgroundColor: windowBackgroundHex(background),
+		Content:         content,
+	}
+}
+
+func windowBackgroundHex(background [4]float32) string {
+	components := [3]int{}
+	for i := 0; i < 3; i++ {
+		v := int(math.Round(float64(background[i]) * 255))
+		components[i] = max(0, min(255, v))
+	}
+	return fmt.Sprintf("#%02X%02X%02X", components[0], components[1], components[2])
 }
 
 var _ fullscreenWindow = (*mygo.Window)(nil)
 
-func runWindow(session *viewer.Session, title string, width, height int, scale float32, showControls bool, doc *trajectory.Document) error {
+func runWindow(session *viewer.Session, title string, width, height int, scale float32, showControls bool, doc *trajectory.Document, theme mygoview.Theme) error {
+	theme.RenderOptions.Scale = scale
 	component, err := mygoview.New(mygoview.Options{
 		Session:  session,
 		Renderer: viewer.NewRenderer(),
-		RenderOptions: viewer.RenderOptions{
-			Quality:    viewer.QualityInteractive,
-			Scale:      scale,
-			Background: [4]float32{0, 0, 0, 1},
-		},
+		Theme:    theme,
 	})
 	if err != nil {
 		return fmt.Errorf("create native viewer: %w", err)
@@ -76,15 +109,9 @@ func runWindow(session *viewer.Session, title string, width, height int, scale f
 		// Native UI runs its view after NewWindow returns, so win is set before
 		// mountWindowShell reads it.
 		var win *mygo.Window
-		win = mygo.NewWindow(mygo.WindowOptions{
-			Title:           "GoMolView - " + title,
-			Width:           width,
-			Height:          height,
-			BackgroundColor: "#000000",
-			Content: ui.View(func() {
-				mountWindowShell(session, component, controls, title, showControls, timeline, win)
-			}),
-		})
+		win = mygo.NewWindow(windowOptions("GoMolView - "+title, width, height, showControls, theme.RenderOptions.Background, ui.View(func() {
+			mountWindowShell(session, component, controls, title, showControls, timeline, win)
+		})))
 	})
 	if err := mygo.App.Run(); err != nil {
 		return fmt.Errorf("run native viewer: %w", err)
@@ -94,7 +121,22 @@ func runWindow(session *viewer.Session, title string, width, height int, scale f
 
 func mountWindowShell(session *viewer.Session, component *mygoview.Component, controls *mygoview.Controls, title string, showControls bool, timeline *mygoview.TimelineControls, win fullscreenWindow) *shellElements {
 	bindWindowFullScreen(win, component)
-	return shellView(session, component, controls, title, showControls, timeline)
+	els := shellView(session, component, controls, title, showControls, timeline)
+	bindWindowMinimumSize(win, component, els.showPanel)
+	return els
+}
+
+func bindWindowMinimumSize(win fullscreenWindow, component *mygoview.Component, showPanel *ui.Signal[bool]) {
+	ui.Watch(func() [2]int {
+		width, height := minimumContentSize(component.FullScreen(), showPanel.Get())
+		zoom := float64(ui.Current().Zoom())
+		return [2]int{
+			int(math.Ceil(float64(width) * zoom)),
+			int(math.Ceil(float64(height) * zoom)),
+		}
+	}, func(size, _ [2]int) {
+		win.SetMinimumSize(size[0], size[1])
+	})
 }
 
 func bindWindowFullScreen(win fullscreenWindow, component *mygoview.Component) {
@@ -136,7 +178,7 @@ func bindWindowFullScreen(win fullscreenWindow, component *mygoview.Component) {
 func shellView(_ *viewer.Session, component *mygoview.Component, controls *mygoview.Controls, title string, showControls bool, timeline *mygoview.TimelineControls) *shellElements {
 	showPanel := ui.NewSignal(showControls)
 
-	out := &shellElements{controlsPanel: new(ui.Element)}
+	out := &shellElements{controlsPanel: new(ui.Element), showPanel: showPanel}
 	ui.Row().Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch), s.Gap(0),
 	).Children(func() {
@@ -163,7 +205,7 @@ func shellView(_ *viewer.Session, component *mygoview.Component, controls *mygov
 				return s.Transparent
 			}),
 		).Children(func() {
-			out.canvas = component.View().Style(s.Grow(1), s.Basis(0), s.Width(s.Fill), s.MinHeight(0))
+			out.canvas = component.View().Style(s.Grow(1), s.Basis(0), s.Width(s.Fill))
 		})
 
 		ui.Show(func() bool { return showPanel.Get() && !component.FullScreen() }, func() {

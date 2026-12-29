@@ -570,9 +570,9 @@ func TestComponentViewportDIPMultiMountPolicy(t *testing.T) {
 	firstOn := ui.NewSignal(true)
 	tt := ui.NewTester(func() {
 		ui.Show(firstOn, func() {
-			c.View().Style(style.Width(420), style.Height(180))
+			c.View().Style(style.Width(420), style.Height(180), style.MinHeight(0))
 		})
-		c.View().Style(style.Width(200), style.Height(320))
+		c.View().Style(style.Width(200), style.Height(320), style.MinWidth(0))
 	}, 700, 500)
 	defer tt.Close()
 

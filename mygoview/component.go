@@ -3,6 +3,7 @@ package mygoview
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"math"
 	"sync"
@@ -17,6 +18,11 @@ import (
 )
 
 const (
+	// MinViewportWidthDIP is the default minimum viewport width in DIPs.
+	MinViewportWidthDIP = 360
+	// MinViewportHeightDIP is the default minimum viewport height in DIPs.
+	MinViewportHeightDIP = 214
+
 	defaultClickSlopDIP    = 4
 	maxDimensionPx         = 16384
 	bufferSlots            = 2
@@ -43,7 +49,14 @@ type Options struct {
 	// (0, 1] defaults to 1. Destination bounds are always full physical size;
 	// during interaction Scale is capped and reduced to an internal pixel
 	// budget, and the configured Scale is restored once stationary or on release.
+	// When RenderOptions is non-zero it takes precedence over Theme.RenderOptions;
+	// leave it zero to use Theme.RenderOptions (or DefaultTheme.RenderOptions).
 	RenderOptions viewer.RenderOptions
+	// Theme optionally sets the initial scene palette, canvas background, and
+	// viewport overlay colors. A zero Theme keeps the session's current palette
+	// and uses DefaultTheme's overlay and render options (unless RenderOptions
+	// is non-zero); a non-zero Theme applies its ScenePalette to Session.
+	Theme Theme
 	// ClickSlop is the maximum pointer travel in DIPs that still counts as
 	// a click rather than a drag. Values <= 0 default to 4 DIPs.
 	ClickSlop float32
@@ -69,14 +82,17 @@ type Options struct {
 // once; each mount has its own single render worker and bounded buffers.
 // Bitmap.Update and all MyGo element operations run on the main thread.
 type Component struct {
-	mu         sync.Mutex
-	opts       Options
-	mounts     map[*presenter]struct{}
-	mountSeq   uint64
-	closed     bool
-	changes    ui.Signal[uint64]
-	animating  ui.Signal[bool]
-	fullScreen ui.Signal[bool]
+	mu             sync.Mutex
+	opts           Options
+	theme          Theme
+	paletteApplied bool
+	overlayTheme   *ui.Signal[OverlayTheme]
+	mounts         map[*presenter]struct{}
+	mountSeq       uint64
+	closed         bool
+	changes        ui.Signal[uint64]
+	animating      ui.Signal[bool]
+	fullScreen     ui.Signal[bool]
 
 	anim       *cameraAnimation
 	animCancel func()
@@ -85,6 +101,9 @@ type Component struct {
 }
 
 // New creates a Component from opts. The caller owns Session and Renderer.
+// If opts.Theme is non-zero, its normalized ScenePalette is applied to Session
+// before New returns; a palette error leaves Session unchanged and returns nil,
+// error. New never closes Session or Renderer.
 func New(opts Options) (*Component, error) {
 	if opts.Session == nil {
 		return nil, ErrNilSession
@@ -97,13 +116,32 @@ func New(opts Options) (*Component, error) {
 			opts.Picker = picker
 		}
 	}
-	if opts.RenderOptions.Scale <= 0 || opts.RenderOptions.Scale > 1 {
-		opts.RenderOptions.Scale = 1
+
+	themeProvided := opts.Theme != (Theme{})
+	theme := normalizeTheme(opts.Theme)
+	if opts.RenderOptions != (viewer.RenderOptions{}) {
+		theme.RenderOptions = normalizeRenderOptions(opts.RenderOptions)
 	}
+	if err := validateRenderOptions(theme.RenderOptions); err != nil {
+		return nil, err
+	}
+	if themeProvided {
+		if err := opts.Session.SetScenePalette(theme.ScenePalette); err != nil {
+			return nil, fmt.Errorf("mygoview: set scene palette: %w", err)
+		}
+	}
+	opts.RenderOptions = theme.RenderOptions
+	opts.Theme = theme
 	if opts.ClickSlop <= 0 {
 		opts.ClickSlop = defaultClickSlopDIP
 	}
-	return &Component{opts: opts, mounts: make(map[*presenter]struct{})}, nil
+	return &Component{
+		opts:           opts,
+		theme:          theme,
+		paletteApplied: themeProvided,
+		overlayTheme:   ui.NewSignal(theme.Overlay),
+		mounts:         make(map[*presenter]struct{}),
+	}, nil
 }
 
 // View builds a native ui.Bitmap-backed element in the current MyGo view
@@ -179,18 +217,26 @@ func New(opts Options) (*Component, error) {
 // the cursor on the same atom identity so it follows the moved geometry, and
 // ModelEpoch changes clear it via the Session.
 //
-// The default style fills its parent and can be extended on the returned
-// element. Cleanup runs when MyGo disposes the element's scope (for example
-// when removed or when the window closes). Calling View on a closed Component
-// returns an inert box. Target sizes beyond 16384 physical pixels on either
-// axis are not rendered.
+// The default style fills its parent with MinWidth(MinViewportWidthDIP) and
+// MinHeight(MinViewportHeightDIP), and can be extended on the returned
+// element. A caller can override those minimums explicitly, for example with
+// .Style(style.MinWidth(0), style.MinHeight(0)). Cleanup runs when MyGo
+// disposes the element's scope (for example when removed or when the window
+// closes). Calling View on a closed Component returns an inert box. Target
+// sizes beyond 16384 physical pixels on either axis are not rendered.
 func (c *Component) View() ui.Element {
 	p := c.newPresenter()
+	rootStyle := []style.Attr{
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.MinWidth(MinViewportWidthDIP),
+		style.MinHeight(MinViewportHeightDIP),
+	}
 	if p == nil {
-		return ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
+		return ui.Box().Style(rootStyle...)
 	}
 
-	el := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Focusable()
+	el := ui.Box().Style(rootStyle...).Focusable()
 	p.el = el
 	p.bitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
 
@@ -203,6 +249,7 @@ func (c *Component) View() ui.Element {
 		p.vp = v
 		vp := v
 		p.vpDIP.Store(&vp)
+		p.hudMaxWidth.Set(hudMaxWidthDIP(v.w))
 		p.requestFrame()
 	})
 
@@ -237,6 +284,26 @@ const (
 	viewportButtonSizeDIP    = 28
 )
 
+func hudMaxWidthDIP(viewportWidth float32) float32 {
+	reserved := float32(2*viewportOverlayMarginDIP + viewportButtonSizeDIP + 2*viewportOverlayGapDIP)
+	return max(0, viewportWidth-reserved)
+}
+
+func (p *presenter) hudBoxStyle() style.Attr {
+	return style.Of(
+		style.MinWidth(0),
+		style.MaxWidth(p.hudMaxWidth),
+		style.Overflow(style.Clip),
+		style.Padding(4, 8),
+		style.Radius(4),
+		style.Background(func() style.Color { return p.owner.overlayTheme.Get().Background }),
+	)
+}
+
+func (p *presenter) hudTextColor(alpha float32) func() style.Color {
+	return func() style.Color { return p.owner.overlayTheme.Get().Foreground.Alpha(alpha) }
+}
+
 func (p *presenter) overlayChildren() {
 	ui.Column().Style(
 		style.Position(style.Absolute),
@@ -267,15 +334,16 @@ func (p *presenter) overlayChildren() {
 	ui.Show(func() bool { return p.measurementText() != "" }, func() {
 		ui.Box().PassThrough(true).Style(
 			style.Position(style.Absolute),
-			style.Left(8),
-			style.Bottom(8),
-			style.Padding(4, 8),
-			style.Radius(4),
-			style.Background(style.RGBA(0, 0, 0, 0.62)),
+			style.Left(viewportOverlayMarginDIP),
+			style.Bottom(viewportOverlayMarginDIP),
+			p.hudBoxStyle(),
 		).Children(func() {
 			ui.Text(p.measurementText).Style(
 				style.FontSize(12),
-				style.TextColor(style.RGB(235, 238, 245)),
+				style.TextColor(p.hudTextColor(1)),
+				style.MinWidth(0),
+				style.SingleLine(true),
+				style.Overflow(style.Clip),
 			)
 		})
 	})
@@ -283,37 +351,44 @@ func (p *presenter) overlayChildren() {
 	ui.Show(func() bool { return p.roamText() != "" }, func() {
 		ui.Box().PassThrough(true).Style(
 			style.Position(style.Absolute),
-			style.Left(8),
-			style.Top(8),
-			style.Padding(4, 8),
-			style.Radius(4),
-			style.Background(style.RGBA(0, 0, 0, 0.62)),
+			style.Left(viewportOverlayMarginDIP),
+			style.Top(viewportOverlayMarginDIP),
+			p.hudBoxStyle(),
 		).Children(func() {
-			ui.Column().PassThrough(true).Style(style.Gap(2)).Children(func() {
+			ui.Column().PassThrough(true).Style(
+				style.Gap(2),
+				style.MinWidth(0),
+				style.Overflow(style.Clip),
+			).Children(func() {
 				ui.Text(p.roamText).Style(
 					style.FontSize(12),
-					style.TextColor(style.RGB(235, 238, 245)),
+					style.TextColor(p.hudTextColor(1)),
+					style.MinWidth(0),
+					style.SingleLine(true),
+					style.Overflow(style.Clip),
 				)
 				ui.Text(roamHintText).Style(
 					style.FontSize(11),
-					style.TextColor(style.RGB(190, 198, 212)),
+					style.TextColor(p.hudTextColor(0.82)),
+					style.MinWidth(0),
+					style.SingleLine(true),
+					style.Overflow(style.Clip),
 				)
 			})
 		})
 	})
 }
 
+func (p *presenter) overlayButtonStyle() style.Attr {
+	return style.Dynamic(func() style.Attr {
+		return overlayButtonColorStyle(p.owner.overlayTheme.Get())
+	})
+}
+
 func (p *presenter) overlayIconButton(label, key string, icon *ui.SVG, onClick func()) ui.Element {
 	return ui.Button("").Label(label).Tooltip(label).Key(key).Style(
-		style.Width(viewportButtonSizeDIP),
-		style.Height(viewportButtonSizeDIP),
-		style.Shrink(0),
-		style.Padding(4),
-		style.Radius(6),
-		style.Background(style.RGBA(0, 0, 0, 0.62)),
-		style.BorderColor(style.RGBA(255, 255, 255, 0.24)),
-		style.TextColor(style.RGB(235, 238, 245)),
-		style.Hover(style.Background(style.RGBA(0, 0, 0, 0.82))),
+		overlayButtonBaseStyle(),
+		p.overlayButtonStyle(),
 	).OnClick(onClick).Children(func() {
 		ui.Icon(icon).Style(style.Width(16), style.Height(16))
 	})
@@ -409,7 +484,9 @@ func (c *Component) viewportDIP() (float32, float32) {
 // view, without changing the camera, and notifies Controls views observing
 // this component. Call it after mutating the session from outside the
 // component (such as SetStyle or SetSelection), because Session does not push
-// change notifications. It is safe to call from any goroutine.
+// change notifications. It is safe to call from any goroutine. Invalidate does
+// not refresh charts drawn by the host or Agent outside this Component, even
+// after SetTheme.
 func (c *Component) Invalidate() {
 	c.mu.Lock()
 	if c.closed {
@@ -474,25 +551,26 @@ func (c *Component) newPresenter() *presenter {
 	measurer, _ := any(c.opts.Session).(geometryMeasurer)
 	c.mountSeq++
 	p := &presenter{
-		owner:      c,
-		mountID:    c.mountSeq,
-		ctxUI:      ctxUI,
-		session:    c.opts.Session,
-		renderer:   c.opts.Renderer,
-		picker:     c.opts.Picker,
-		measurer:   measurer,
-		renderOpts: c.opts.RenderOptions,
-		onClick:    c.opts.OnClick,
-		onPick:     c.opts.OnPick,
-		clickSlop:  c.opts.ClickSlop,
-		baseCtx:    baseCtx,
-		baseCancel: baseCancel,
-		stopCh:     make(chan struct{}),
-		wake:       make(chan struct{}, 1),
-		slots:      make(chan *image.RGBA, bufferSlots),
-		workerDone: make(chan struct{}),
-		jobPosted:  make(chan uint64, 64),
+		owner:       c,
+		mountID:     c.mountSeq,
+		ctxUI:       ctxUI,
+		session:     c.opts.Session,
+		renderer:    c.opts.Renderer,
+		picker:      c.opts.Picker,
+		measurer:    measurer,
+		onClick:     c.opts.OnClick,
+		onPick:      c.opts.OnPick,
+		clickSlop:   c.opts.ClickSlop,
+		hudMaxWidth: ui.NewSignal(hudMaxWidthDIP(MinViewportWidthDIP)),
+		baseCtx:     baseCtx,
+		baseCancel:  baseCancel,
+		stopCh:      make(chan struct{}),
+		wake:        make(chan struct{}, 1),
+		slots:       make(chan *image.RGBA, bufferSlots),
+		workerDone:  make(chan struct{}),
+		jobPosted:   make(chan uint64, 64),
 	}
+	p.setRenderOptions(c.opts.RenderOptions)
 	p.slots <- nil
 	p.slots <- nil
 	c.mounts[p] = struct{}{}
@@ -520,19 +598,20 @@ type renderJob struct {
 }
 
 type presenter struct {
-	owner      *Component
-	mountID    uint64
-	vpDIP      atomic.Pointer[viewport]
-	ctxUI      *ui.Context
-	el         ui.Element
-	session    *viewer.Session
-	renderer   FrameRenderer
-	picker     Picker
-	measurer   geometryMeasurer
-	renderOpts viewer.RenderOptions
-	onClick    func(x, y float32)
-	onPick     func(result viewer.PickResult, found bool)
-	clickSlop  float32
+	owner       *Component
+	mountID     uint64
+	vpDIP       atomic.Pointer[viewport]
+	ctxUI       *ui.Context
+	el          ui.Element
+	session     *viewer.Session
+	renderer    FrameRenderer
+	picker      Picker
+	measurer    geometryMeasurer
+	renderOpts  atomic.Pointer[viewer.RenderOptions]
+	hudMaxWidth *ui.Signal[float32]
+	onClick     func(x, y float32)
+	onPick      func(result viewer.PickResult, found bool)
+	clickSlop   float32
 
 	baseCtx    context.Context
 	baseCancel context.CancelFunc
@@ -586,12 +665,23 @@ func (p *presenter) requestInteractiveFrame() {
 	p.scheduleFrame(true)
 }
 
+func (p *presenter) setRenderOptions(opts viewer.RenderOptions) {
+	p.renderOpts.Store(&opts)
+}
+
+func (p *presenter) renderOptions() viewer.RenderOptions {
+	if opts := p.renderOpts.Load(); opts != nil {
+		return *opts
+	}
+	return viewer.RenderOptions{Scale: 1}
+}
+
 func (p *presenter) scheduleFrame(interactive bool) {
 	w, h := p.physicalSize()
 	if w <= 0 || h <= 0 || w > maxDimensionPx || h > maxDimensionPx {
 		return
 	}
-	opts := p.renderOpts
+	opts := p.renderOptions()
 	if interactive {
 		opts.Scale = interactiveScale(w, h, opts.Scale)
 	}

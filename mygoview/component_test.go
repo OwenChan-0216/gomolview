@@ -275,7 +275,7 @@ func TestMainThreadPresentationAndIdleAtRest(t *testing.T) {
 	}
 	defer c.Close()
 
-	tt := ui.NewTester(func() { c.View() }, 120, 80)
+	tt := ui.NewTester(func() { c.View().Style(style.MinWidth(0), style.MinHeight(0)) }, 120, 80)
 	defer tt.Close()
 	p := onlyPresenter(t, c)
 	settleLatest(t, tt, p)
@@ -471,7 +471,7 @@ func TestBoundedBuffersAcrossRendersAndResize(t *testing.T) {
 	}
 	defer c.Close()
 
-	tt := ui.NewTester(func() { c.View() }, 90, 70)
+	tt := ui.NewTester(func() { c.View().Style(style.MinWidth(0), style.MinHeight(0)) }, 90, 70)
 	defer tt.Close()
 	p := onlyPresenter(t, c)
 	settleLatest(t, tt, p)
@@ -684,7 +684,7 @@ func TestDPRResizeAndPhysicalPixelBounds(t *testing.T) {
 	}
 	defer c.Close()
 
-	tt := ui.NewTester(func() { c.View() }, 160, 120)
+	tt := ui.NewTester(func() { c.View().Style(style.MinWidth(0), style.MinHeight(0)) }, 160, 120)
 	defer tt.Close()
 	p := onlyPresenter(t, c)
 	settleLatest(t, tt, p)
@@ -745,7 +745,7 @@ func TestInputGesturesCoordinatesAndCancel(t *testing.T) {
 	var el ui.Element
 	tt := ui.NewTester(func() {
 		ui.Column().Style(style.Of(style.Width(style.Fill), style.Height(style.Fill), style.Padding(30))).Children(func() {
-			el = c.View().Style(style.Width(200), style.Height(100))
+			el = c.View().Style(style.Width(200), style.Height(100), style.MinWidth(0), style.MinHeight(0))
 		})
 	}, 300, 220)
 	defer tt.Close()

@@ -64,7 +64,7 @@ func mountControlsAndCanvas(t *testing.T, s *viewer.Session) (*Component, *fakeR
 	}
 	tt := ui.NewTester(func() {
 		ui.Column().Style(style.Of(style.Width(style.Fill), style.Height(style.Fill))).Children(func() {
-			c.View().Style(style.Width(420), style.Height(180))
+			c.View().Style(style.Width(420), style.Height(180), style.MinHeight(0))
 			ctls.View()
 		})
 	}, 640, 720)

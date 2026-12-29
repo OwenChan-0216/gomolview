@@ -62,15 +62,8 @@ func (p *presenter) fullScreenIcon() *ui.SVG {
 
 func (p *presenter) overlayFullScreenButton() ui.Element {
 	return ui.Button("").Label(p.fullScreenLabel).Tooltip(p.fullScreenLabel).Key("fullscreen").Style(
-		style.Width(viewportButtonSizeDIP),
-		style.Height(viewportButtonSizeDIP),
-		style.Shrink(0),
-		style.Padding(4),
-		style.Radius(6),
-		style.Background(style.RGBA(0, 0, 0, 0.62)),
-		style.BorderColor(style.RGBA(255, 255, 255, 0.24)),
-		style.TextColor(style.RGB(235, 238, 245)),
-		style.Hover(style.Background(style.RGBA(0, 0, 0, 0.82))),
+		overlayButtonBaseStyle(),
+		p.overlayButtonStyle(),
 	).OnClick(p.toggleFullScreen).Children(func() {
 		ui.Icon(p.fullScreenIcon).Style(style.Width(16), style.Height(16))
 	})

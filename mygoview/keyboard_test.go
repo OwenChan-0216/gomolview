@@ -824,6 +824,7 @@ func TestKeyboardAnimationLockDPRAndCleanup(t *testing.T) {
 	tt.Key(0, ui.KeyTab)   // ID 2
 	tt.Key(0, ui.KeyEnter) // toggles ID 2 on -> [ID 1, ID 2]
 	tt.Frame()
+	settleLatest(t, tt, p2)
 	callsBeforeClose := f.count()
 	c.Close()
 	tt.Advance(time.Second)

@@ -22,6 +22,7 @@ func (p *presenter) startPick(localX, localY float32, mode viewer.SelectionMode)
 	py = min(max(py, 0), h-1)
 
 	snap := p.session.Snapshot()
+	renderOpts := p.renderOptions()
 	ctx, cancel := context.WithCancel(p.baseCtx)
 	p.mu.Lock()
 	if p.closed {
@@ -40,7 +41,7 @@ func (p *presenter) startPick(localX, localY float32, mode viewer.SelectionMode)
 	p.mu.Unlock()
 
 	go func() {
-		result, found, err := p.picker.Pick(ctx, snap, w, h, px, py, p.renderOpts)
+		result, found, err := p.picker.Pick(ctx, snap, w, h, px, py, renderOpts)
 		p.ctxUI.Post(func() {
 			defer close(done)
 			p.applyPick(ctx, seq, result, found, err, mode)
