@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/OwenChan-0216/gomolview/chem"
+	"github.com/OwenChan-0216/gomolview/mygoview"
 	"github.com/OwenChan-0216/gomolview/viewer"
 )
 
@@ -48,6 +49,7 @@ type cliOptions struct {
 	measureArg     string
 	jsonOutput     bool
 	expectedRev    uint64
+	theme          string
 }
 
 type measurementJSON struct {
@@ -95,37 +97,14 @@ func runWithWriter(args []string, stdout io.Writer) error {
 		}
 	}
 
-	session, err := viewer.NewSession(structure, viewer.Camera{}, viewer.Style{})
+	session, err := newCLISession(structure, opts)
 	if err != nil {
-		return fmt.Errorf("create viewer session: %w", err)
+		return err
 	}
-
-	expected := opts.expectedRev
-	if expected == 0 {
-		expected = session.Snapshot().Revision
+	theme, err := parseTheme(opts.theme)
+	if err != nil {
+		return err
 	}
-	if err := session.SetSceneParamsIfRevision(expected, viewer.SceneParams{
-		Supercell: [3]int{opts.cells, opts.cells, opts.cells},
-	}); err != nil {
-		return mutationError("set scene parameters", err)
-	}
-
-	expected = session.Snapshot().Revision
-	if err := session.SetStyleIfRevision(expected, viewer.Style{
-		Representation: opts.representation,
-	}); err != nil {
-		return mutationError("set style", err)
-	}
-
-	if opts.selectSet {
-		expected = session.Snapshot().Revision
-		if err := session.SetSelectionIfRevision(expected, viewer.Selection{
-			Atoms: opts.selectOccs,
-		}); err != nil {
-			return mutationError("set selection", err)
-		}
-	}
-	session.FitCamera()
 
 	emitSummary := opts.summary || (opts.jsonOutput && !opts.measureSet)
 	summary := session.Summary()
@@ -149,7 +128,7 @@ func runWithWriter(args []string, stdout io.Writer) error {
 	}
 
 	if opts.window {
-		return runWindow(session, filepath.Base(opts.input), opts.width, opts.height, float32(opts.scale), opts.controls, trajDoc)
+		return runWindow(session, filepath.Base(opts.input), opts.width, opts.height, float32(opts.scale), opts.controls, trajDoc, theme)
 	}
 	if opts.output == "" {
 		return nil
@@ -157,11 +136,9 @@ func runWithWriter(args []string, stdout io.Writer) error {
 
 	dst := image.NewRGBA(image.Rect(0, 0, opts.width, opts.height))
 	renderer := viewer.NewRenderer()
-	renderOpts := viewer.RenderOptions{
-		Quality:    viewer.QualityFinal,
-		Scale:      float32(opts.scale),
-		Background: [4]float32{0.03, 0.04, 0.06, 1},
-	}
+	renderOpts := theme.RenderOptions
+	renderOpts.Quality = viewer.QualityFinal
+	renderOpts.Scale = float32(opts.scale)
 	if err := renderer.Render(ctx, dst, session.Snapshot(), renderOpts); err != nil {
 		return fmt.Errorf("render structure: %w", err)
 	}
@@ -189,7 +166,72 @@ func newCLIFlagSet(opts *cliOptions, repName *string) *flag.FlagSet {
 	flags.StringVar(&opts.measureArg, "measure", "", "measure distance in angstroms between two base-cell atom IDs (id1,id2)")
 	flags.BoolVar(&opts.jsonOutput, "json", false, "emit summary or measurement as JSON (defaults to summary without -measure)")
 	flags.Uint64Var(&opts.expectedRev, "expected-rev", 0, "expected session revision for optimistic updates (0 uses current revision)")
+	flags.StringVar(&opts.theme, "theme", "default", "color theme: default, tokyo-night, or houkmol")
 	return flags
+}
+
+func parseTheme(name string) (mygoview.Theme, error) {
+	switch name {
+	case "default":
+		return mygoview.DefaultTheme(), nil
+	case "tokyo-night":
+		return mygoview.TokyoNightTheme(), nil
+	case "houkmol":
+		return mygoview.HoukmolTheme(), nil
+	default:
+		return mygoview.Theme{}, fmt.Errorf("unsupported -theme %q: must be default, tokyo-night, or houkmol", name)
+	}
+}
+
+func themeStyle(themeName string, rep viewer.Representation) viewer.Style {
+	if themeName == "houkmol" {
+		style := viewer.HoukmolStyle()
+		style.Representation = rep
+		return style
+	}
+	return viewer.Style{Representation: rep}
+}
+
+func newCLISession(structure *chem.Structure, opts cliOptions) (*viewer.Session, error) {
+	theme, err := parseTheme(opts.theme)
+	if err != nil {
+		return nil, err
+	}
+	session, err := viewer.NewSession(structure, viewer.Camera{}, viewer.Style{})
+	if err != nil {
+		return nil, fmt.Errorf("create viewer session: %w", err)
+	}
+
+	expected := opts.expectedRev
+	if expected == 0 {
+		expected = session.Snapshot().Revision
+	}
+	if err := session.SetSceneParamsIfRevision(expected, viewer.SceneParams{
+		Supercell: [3]int{opts.cells, opts.cells, opts.cells},
+	}); err != nil {
+		return nil, mutationError("set scene parameters", err)
+	}
+
+	expected = session.Snapshot().Revision
+	if err := session.SetScenePaletteIfRevision(expected, theme.ScenePalette); err != nil {
+		return nil, mutationError("set scene palette", err)
+	}
+
+	expected = session.Snapshot().Revision
+	if err := session.SetStyleIfRevision(expected, themeStyle(opts.theme, opts.representation)); err != nil {
+		return nil, mutationError("set style", err)
+	}
+
+	if opts.selectSet {
+		expected = session.Snapshot().Revision
+		if err := session.SetSelectionIfRevision(expected, viewer.Selection{
+			Atoms: opts.selectOccs,
+		}); err != nil {
+			return nil, mutationError("set selection", err)
+		}
+	}
+	session.FitCamera()
+	return session, nil
 }
 
 func writeUsage(w io.Writer) {
@@ -207,7 +249,8 @@ run from a terminal or shortcut with arguments, or pass -window to open the view
 
 Examples:
   gomolview -input water.xyz -out water.png
-  gomolview -input crystal.cif -window
+  gomolview -input water.xyz -out water-tokyo.png -theme tokyo-night
+  gomolview -input crystal.cif -window -theme houkmol
   gomolview -input water_optimization.jsonl -window
   gomolview -input water_optimization.jsonl -summary
   gomolview -input water.xyz -summary
@@ -245,6 +288,9 @@ func parseFlags(args []string) (cliOptions, error) {
 
 	rep, err := parseRepresentation(repName)
 	if err != nil {
+		return opts, err
+	}
+	if _, err := parseTheme(opts.theme); err != nil {
 		return opts, err
 	}
 	if opts.width <= 0 || opts.height <= 0 {
