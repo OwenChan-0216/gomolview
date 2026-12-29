@@ -52,6 +52,7 @@ const (
 	cellLineWidthPx          float32 = 1
 	displacementLineWidthPx  float32 = 3
 	maxDisplacementComponent         = 1e6
+	cursorRingRadiusFactor   float32 = 1.45
 )
 
 // Sentinel errors reported by Compile. Callers should match them with errors.Is.
@@ -73,6 +74,7 @@ var (
 var (
 	cellLineColor         = Color{0.5, 0.5, 0.5, 1}
 	displacementLineColor = Color{0.95, 0.05, 0.75, 1}
+	cursorColor           = Color{0, 0.88, 1, 1}
 )
 
 // Params specifies display settings for compiling a chem.Structure into a
@@ -131,6 +133,12 @@ type Params struct {
 	// made of LineSegments with PickID zero and Flags zero; atom IDs absent
 	// from the structure are ignored and duplicate atom IDs are rejected.
 	Displacements []AtomDisplacement
+	// CursorAtom selects the atom occurrence for a non-pickable cyan ring
+	// marker. Unknown atom IDs, offsets without a lattice, and offsets along
+	// non-periodic lattice directions return ErrInvalidParams. Nonzero offsets
+	// along periodic directions address that periodic image. A cursor on a
+	// HiddenAtoms occurrence produces no marker.
+	CursorAtom *chem.AtomOccurrence
 }
 
 // Compile derives an immutable render snapshot from structure and params. It
@@ -304,6 +312,15 @@ func Compile(structure *chem.Structure, params Params) (*Scene, error) {
 		out.Lines = append(out.Lines, cellLines(cell, n, origin)...)
 	}
 	out.Lines = appendDisplacementLines(out.Lines, entries, p.Displacements, origin)
+	if p.CursorAtom != nil {
+		cursor, ok, err := buildCursor(*p.CursorAtom, structure, cell, hasCell, entries, origin, p)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out.Cursor = &cursor
+		}
+	}
 	return out, nil
 }
 
@@ -317,10 +334,15 @@ type normalizedParams struct {
 	SelectedAtoms    []chem.AtomOccurrence
 	HiddenAtoms      []chem.AtomOccurrence
 	Displacements    []AtomDisplacement
+	CursorAtom       *chem.AtomOccurrence
 }
 
 func normalizeParams(in Params) (normalizedParams, error) {
 	out := normalizedParams(in)
+	if in.CursorAtom != nil {
+		cursor := *in.CursorAtom
+		out.CursorAtom = &cursor
+	}
 	if len(in.Displacements) > 0 {
 		out.Displacements = append([]AtomDisplacement(nil), in.Displacements...)
 		seen := make(map[chem.BaseCellAtomID]struct{}, len(out.Displacements))
@@ -492,6 +514,64 @@ func toSceneVec(cart, origin chem.Vec3) Vec3 {
 		float32(cart[1] - origin[1]),
 		float32(cart[2] - origin[2]),
 	}
+}
+
+func buildCursor(occ chem.AtomOccurrence, s *chem.Structure, cell chem.Lattice, hasCell bool, entries []occurrenceEntry, origin chem.Vec3, p normalizedParams) (Cursor, bool, error) {
+	var atom *chem.Atom
+	for i := range s.Atoms {
+		if s.Atoms[i].ID == occ.BaseCellAtom {
+			atom = &s.Atoms[i]
+			break
+		}
+	}
+	if atom == nil {
+		return Cursor{}, false, fmt.Errorf("%w: cursor atom ID %d not in structure", ErrInvalidParams, occ.BaseCellAtom)
+	}
+	if !hasCell && occ.CellOffset != (chem.CellOffset{}) {
+		return Cursor{}, false, fmt.Errorf("%w: cursor cell offset %v requires a lattice", ErrInvalidParams, occ.CellOffset)
+	}
+	for d := 0; d < 3; d++ {
+		if occ.CellOffset[d] != 0 && hasCell && !cell.Periodic[d] {
+			return Cursor{}, false, fmt.Errorf("%w: cursor cell offset %v on non-periodic axis %d", ErrInvalidParams, occ.CellOffset, d)
+		}
+	}
+	_, _, vdw := styleForElement(atom.Element)
+	atomRadius := vdw * ballAndStickVDWScale * p.AtomRadiusScale
+	if p.Representation == RepresentationSpaceFilling {
+		atomRadius = vdw * p.AtomRadiusScale
+	}
+	if !(atomRadius > 0) || math.IsInf(float64(atomRadius), 0) {
+		return Cursor{}, false, fmt.Errorf("%w: non-positive or non-finite cursor radius %v", ErrInvalidParams, atomRadius)
+	}
+
+	var center Vec3
+	hidden := false
+	foundEntry := false
+	for i := range entries {
+		if entries[i].occ == occ {
+			center = entries[i].center
+			hidden = entries[i].flags&FlagHidden != 0
+			foundEntry = true
+			break
+		}
+	}
+	if !foundEntry {
+		center = toSceneVec(translateCart(atom.Position, occ.CellOffset, cell, hasCell), origin)
+		for _, h := range p.HiddenAtoms {
+			if h == occ {
+				hidden = true
+				break
+			}
+		}
+	}
+	if hidden {
+		return Cursor{}, false, nil
+	}
+	return Cursor{
+		Center: center,
+		Radius: atomRadius * cursorRingRadiusFactor,
+		Color:  cursorColor,
+	}, true, nil
 }
 
 func cellLinearIndex(off chem.CellOffset, n [3]int) int {

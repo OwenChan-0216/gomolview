@@ -42,7 +42,7 @@ func (s *Session) applySceneParamsLocked(params SceneParams) error {
 	if sceneParamsEqual(s.sceneParams, params) && s.scene != nil && s.sceneErr == nil {
 		return nil
 	}
-	compiled, err := compileScene(s.structure, s.style, s.selection, params, s.displacements, s.revision+1)
+	compiled, err := compileScene(s.structure, s.style, s.selection, params, s.displacements, s.cursor, s.revision+1)
 	if err != nil {
 		return err
 	}
@@ -60,7 +60,7 @@ func sceneParamsEqual(a, b SceneParams) bool {
 }
 
 func (s *Session) recompileLocked() error {
-	compiled, err := compileScene(s.structure, s.style, s.selection, s.sceneParams, s.displacements, s.revision)
+	compiled, err := compileScene(s.structure, s.style, s.selection, s.sceneParams, s.displacements, s.cursor, s.revision)
 	if err != nil {
 		s.scene = nil
 		return err
@@ -69,7 +69,7 @@ func (s *Session) recompileLocked() error {
 	return nil
 }
 
-func compileScene(structure *chem.Structure, style Style, selection Selection, params SceneParams, displacements []AtomDisplacement, revision uint64) (*scene.Scene, error) {
+func compileScene(structure *chem.Structure, style Style, selection Selection, params SceneParams, displacements []AtomDisplacement, cursor *chem.AtomOccurrence, revision uint64) (*scene.Scene, error) {
 	sceneDisplacements := make([]scene.AtomDisplacement, len(displacements))
 	for i, d := range displacements {
 		sceneDisplacements[i] = scene.AtomDisplacement{
@@ -91,6 +91,7 @@ func compileScene(structure *chem.Structure, style Style, selection Selection, p
 		SelectedAtoms:    selection.Atoms,
 		HiddenAtoms:      params.HiddenAtoms,
 		Displacements:    sceneDisplacements,
+		CursorAtom:       cursor,
 	})
 }
 

@@ -743,7 +743,7 @@ func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBas
 		}
 	}
 
-	return ctx.Err()
+	return r.renderCursorRows(ctx, s.Cursor, basis, iw, ih, y0, y1)
 }
 
 func (r *Renderer) resolve(ctx context.Context, w, h, iw, ih, workers int) error {

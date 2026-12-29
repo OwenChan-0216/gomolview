@@ -81,15 +81,25 @@ type AtomDisplacement struct {
 	Vector chem.Vec3
 }
 
+// Cursor is a non-pickable screen-facing ring marker centered on an atom
+// occurrence. Radius is the ring centerline radius in scene units.
+type Cursor struct {
+	Center Vec3
+	Radius float32
+	Color  Color
+}
+
 // Scene is an immutable render snapshot at the corresponding Session revision.
 // PickID zero means no target; every nonzero PickID is an index into Picks,
 // whose first entry is reserved for PickNone. Primitive radii must be positive,
-// and line widths must be positive physical pixels.
+// and line widths must be positive physical pixels. Cursor is an optional
+// non-pickable overlay and never adds entries to Picks or the geometry slices.
 type Scene struct {
 	Revision  uint64
 	Origin    chem.Vec3
 	Spheres   []Sphere
 	Cylinders []Cylinder
 	Lines     []LineSegment
+	Cursor    *Cursor
 	Picks     []PickTarget
 }

@@ -21,6 +21,10 @@ var ErrStaleRevision = errors.New("viewer: stale revision")
 // match the session's current model epoch.
 var ErrStaleEpoch = errors.New("viewer: stale model epoch")
 
+// ErrInvalidCursorAtom reports a cursor occurrence with an invalid periodic
+// offset. Unknown atom IDs also match ErrAtomNotFound.
+var ErrInvalidCursorAtom = errors.New("viewer: invalid cursor atom")
+
 // StaleRevisionError describes a failed conditional update. It matches
 // ErrStaleRevision through errors.Is.
 type StaleRevisionError struct {
@@ -48,6 +52,7 @@ type Session struct {
 	selection     Selection
 	sceneParams   SceneParams
 	displacements []AtomDisplacement
+	cursor        *chem.AtomOccurrence
 	scene         *scene.Scene
 	sceneErr      error
 }
@@ -135,7 +140,7 @@ func (s *Session) SetStyleIfRevision(expected uint64, style Style) error {
 	if s.style == style && s.scene != nil && s.sceneErr == nil {
 		return nil
 	}
-	compiled, err := compileScene(s.structure, style, s.selection, s.sceneParams, s.displacements, s.revision+1)
+	compiled, err := compileScene(s.structure, style, s.selection, s.sceneParams, s.displacements, s.cursor, s.revision+1)
 	if err != nil {
 		return err
 	}
@@ -175,9 +180,9 @@ func (s *Session) SetSelectionIfRevision(expected uint64, selection Selection) e
 }
 
 // SetStructure loads a replacement structure atomically. It preserves the
-// camera, style, and scene parameters, resets the selection and vibration
-// displacement overlay, and increments the
-// revision and model epoch. If structure.Epoch already equals the current model
+// camera, style, and scene parameters, resets the selection, vibration
+// displacement overlay, and cursor, and increments the revision and model
+// epoch. If structure.Epoch already equals the current model
 // epoch, the session advances the model epoch by one so stale asynchronous
 // results from the previous structure can still be detected. Compile errors
 // leave the session unchanged.
@@ -206,7 +211,7 @@ func (s *Session) setStructure(expected chem.ModelEpoch, structure *chem.Structu
 		nextEpoch++
 	}
 	nextSelection := Selection{}
-	compiled, err := compileScene(structure, s.style, nextSelection, s.sceneParams, nil, s.revision+1)
+	compiled, err := compileScene(structure, s.style, nextSelection, s.sceneParams, nil, nil, s.revision+1)
 	if err != nil {
 		return err
 	}
@@ -214,6 +219,7 @@ func (s *Session) setStructure(expected chem.ModelEpoch, structure *chem.Structu
 	s.epoch = nextEpoch
 	s.selection = nextSelection
 	s.displacements = nil
+	s.cursor = nil
 	s.scene = compiled
 	s.sceneErr = nil
 	s.revision++
@@ -229,7 +235,7 @@ func (s *Session) applySelectionLocked(next Selection) error {
 		s.revision++
 		return nil
 	}
-	compiled, err := compileScene(s.structure, s.style, next, s.sceneParams, s.displacements, s.revision+1)
+	compiled, err := compileScene(s.structure, s.style, next, s.sceneParams, s.displacements, s.cursor, s.revision+1)
 	if err != nil {
 		return err
 	}
