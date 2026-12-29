@@ -14,7 +14,7 @@ var ErrIncompatibleTrajectoryFrame = errors.New("viewer: incompatible trajectory
 
 // SetTrajectoryFrame replaces the current structure with another geometry frame
 // of the same model without resetting selection, cursor, camera, style, scene
-// parameters, vibration displacements, or model epoch. The structure must be
+// parameters, palette, vibration displacements, or model epoch. The structure must be
 // immutable, carry structure.Epoch equal to the session's current model epoch,
 // and match the current
 // atom count, order, ID, Element, SourceSite, SymmetryOperation, and lattice.
@@ -32,7 +32,7 @@ func (s *Session) SetTrajectoryFrame(structure *chem.Structure) error {
 	if err := compatibleFrameGeometry(s.structure, structure); err != nil {
 		return err
 	}
-	compiled, err := compileScene(structure, s.style, s.selection, s.sceneParams, s.displacements, s.cursor, s.revision+1)
+	compiled, err := compileScene(structure, s.style, s.selection, s.sceneParams, s.displacements, s.cursor, s.palette, s.revision+1)
 	if err != nil {
 		return err
 	}

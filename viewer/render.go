@@ -41,8 +41,9 @@ func (r *Renderer) Render(ctx context.Context, dst *image.RGBA, snapshot Snapsho
 		return err
 	}
 	return r.cpu.Render(ctx, dst, snapshot.scene, camera, raster.Options{
-		Scale:      opts.Scale,
-		Background: opts.Background,
+		Scale:          opts.Scale,
+		Background:     opts.Background,
+		SelectionColor: opts.SelectionColor,
 	})
 }
 
@@ -80,8 +81,9 @@ func (r *Renderer) Pick(ctx context.Context, snapshot Snapshot, width, height, x
 		return PickResult{}, false, err
 	}
 	hit, found, err := r.cpu.Pick(ctx, snapshot.scene, camera, width, height, x, y, raster.Options{
-		Scale:      opts.Scale,
-		Background: opts.Background,
+		Scale:          opts.Scale,
+		Background:     opts.Background,
+		SelectionColor: opts.SelectionColor,
 	})
 	if err != nil || !found {
 		return PickResult{}, false, err

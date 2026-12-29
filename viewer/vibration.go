@@ -64,7 +64,7 @@ func (s *Session) SetVibrationVectors(vectors []AtomDisplacement) error {
 			}
 		}
 	}
-	compiled, err := compileScene(s.structure, s.style, s.selection, s.sceneParams, next, s.cursor, s.revision+1)
+	compiled, err := compileScene(s.structure, s.style, s.selection, s.sceneParams, next, s.cursor, s.palette, s.revision+1)
 	if err != nil {
 		return err
 	}

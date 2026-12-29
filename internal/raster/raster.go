@@ -31,13 +31,16 @@ var (
 // Options controls internal rendering resolution, background, and bounded
 // parallelism. Scale is the internal render resolution relative to physical
 // pixels; zero selects 1 and values must be in (0, 1]. Background contains
-// straight (non-premultiplied) RGBA components in [0, 1]. Workers is the maximum
+// straight (non-premultiplied) RGBA components in [0, 1]. SelectionColor sets
+// the straight RGBA base color of selection highlights; zero selects the default
+// gold and non-zero components must be in [0, 1]. Workers is the maximum
 // number of row-band workers: values <= 0 use runtime.GOMAXPROCS, and values
 // above 64 are capped at 64. Cancellation is provided through context.Context.
 type Options struct {
-	Scale      float32
-	Background [4]float32
-	Workers    int
+	Scale          float32
+	Background     [4]float32
+	SelectionColor [4]float32
+	Workers        int
 }
 
 // PickResult describes the nearest ray hit in a scene. Target is the entry from
@@ -190,11 +193,11 @@ func (r *Renderer) renderBands(ctx context.Context, s *scene.Scene, basis viewBa
 		wg.Add(1)
 		go func(index, top, bottom int) {
 			defer wg.Done()
-			r.bandErrs[index] = r.renderBand(ctx, s, basis, iw, ih, physW, top, bottom, norm.background)
+			r.bandErrs[index] = r.renderBand(ctx, s, basis, iw, ih, physW, top, bottom, norm.background, &norm.selectionTable)
 		}(i, y0, y1)
 	}
 	lastTop := (workerCount - 1) * bandRows
-	r.bandErrs[workerCount-1] = r.renderBand(ctx, s, basis, iw, ih, physW, lastTop, ih, norm.background)
+	r.bandErrs[workerCount-1] = r.renderBand(ctx, s, basis, iw, ih, physW, lastTop, ih, norm.background, &norm.selectionTable)
 	wg.Wait()
 
 	if err := ctx.Err(); err != nil {
@@ -271,8 +274,8 @@ func (r *Renderer) runRowBands(ctx context.Context, rows, workers int, fn func(t
 // physical pixels. It returns the nearest unclipped primitive in [Near, Far].
 // Hidden primitives and FlagHidden primitives are excluded. If the nearest hit
 // has PickID zero, or PickID is outside Scene.Picks, found is false because that
-// surface has no target. Scale is validated as for Render; Background and
-// Workers do not affect ray geometry.
+// surface has no target. Scale is validated as for Render; Background,
+// SelectionColor, and Workers do not affect ray geometry.
 func (*Renderer) Pick(ctx context.Context, s *scene.Scene, camera Camera, width, height, x, y int, opts Options) (PickResult, bool, error) {
 	if ctx == nil {
 		return PickResult{}, false, ErrInvalidOptions
@@ -390,9 +393,10 @@ func (*Renderer) Pick(ctx context.Context, s *scene.Scene, camera Camera, width,
 }
 
 type normalizedOptions struct {
-	scale      float64
-	workers    int
-	background pixel
+	scale          float64
+	workers        int
+	background     pixel
+	selectionTable [256]pixel
 }
 
 func (o Options) normalize() (normalizedOptions, error) {
@@ -415,14 +419,26 @@ func (o Options) normalize() (normalizedOptions, error) {
 		}
 		bg[i] = v
 	}
+	var selTable [256]pixel
+	selBase := pixel{r: 255, g: 199, b: 41}
+	if o.SelectionColor != ([4]float32{}) {
+		for _, v := range o.SelectionColor {
+			if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) || v < 0 || v > 1 {
+				return normalizedOptions{}, ErrInvalidOptions
+			}
+		}
+		selBase = packColor(scene.Color(o.SelectionColor), 1)
+	}
+	selTable = makeSelectionColorTable(selBase)
 	return normalizedOptions{
-		scale:      scale,
-		workers:    workers,
-		background: packColor(scene.Color(bg), 1),
+		scale:          scale,
+		workers:        workers,
+		background:     packColor(scene.Color(bg), 1),
+		selectionTable: selTable,
 	}, nil
 }
 
-func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBasis, iw, ih, physW, y0, y1 int, bg pixel) error {
+func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBasis, iw, ih, physW, y0, y1 int, bg pixel, selTable *[256]pixel) error {
 	inf := float32(math.Inf(1))
 	for y := y0; y < y1; y++ {
 		row := y * iw
@@ -473,7 +489,7 @@ func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBas
 			continue
 		}
 		if sp.Flags&scene.FlagSelected != 0 {
-			if err := r.renderSelectedSphereRows(ctx, sp, basis, iw, outerXMin, outerXMax, ymin, ymax, lx, ly, lz); err != nil {
+			if err := r.renderSelectedSphereRows(ctx, sp, basis, iw, outerXMin, outerXMax, ymin, ymax, lx, ly, lz, selTable); err != nil {
 				return err
 			}
 			continue
@@ -577,7 +593,7 @@ func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBas
 		}
 
 		if cy.Flags&scene.FlagSelected != 0 {
-			if err := r.renderSelectedCylinderRows(ctx, cy, g, basis, iw, outerXMin, outerXMax, ymin, ymax, lx, ly, lz); err != nil {
+			if err := r.renderSelectedCylinderRows(ctx, cy, g, basis, iw, outerXMin, outerXMax, ymin, ymax, lx, ly, lz, selTable); err != nil {
 				return err
 			}
 			continue
@@ -692,7 +708,7 @@ func (r *Renderer) renderBand(ctx context.Context, s *scene.Scene, basis viewBas
 			paint.midX, paint.midY, _ = basis.project(mid, iw, ih)
 		}
 		if ln.Flags&scene.FlagSelected != 0 {
-			if err := r.renderSelectedLineRows(ctx, ln.WidthPx, paint, iw, physW, xmin, xmax, ymin, ymax, ax, ay, ad, bx, by, bd); err != nil {
+			if err := r.renderSelectedLineRows(ctx, ln.WidthPx, paint, iw, physW, xmin, xmax, ymin, ymax, ax, ay, ad, bx, by, bd, selTable); err != nil {
 				return err
 			}
 			continue

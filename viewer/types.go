@@ -8,6 +8,9 @@ import (
 // Vec3 is a three-dimensional view-space vector in Angstroms.
 type Vec3 [3]float32
 
+// Color contains straight, non-premultiplied RGBA components in [0, 1].
+type Color = [4]float32
+
 // Projection identifies the camera projection model.
 type Projection uint8
 
@@ -48,10 +51,15 @@ const (
 
 // Style controls scene compilation. AtomRadiusScale is a positive dimensionless
 // factor. BondRadius is in Angstroms and is positive for ball-and-stick display.
+// BallAndStickVDWScale overrides the ball-and-stick van der Waals sphere fraction
+// (zero selects the default 0.30); BondColors overrides the palette bond coloring
+// when non-zero (BondColorDefault).
 type Style struct {
-	Representation  Representation
-	AtomRadiusScale float32
-	BondRadius      float32
+	Representation       Representation
+	AtomRadiusScale      float32
+	BondRadius           float32
+	BallAndStickVDWScale float32
+	BondColors           BondColorScheme
 }
 
 // Selection contains domain identities rather than snapshot-local slice indices.
@@ -102,9 +110,12 @@ const (
 
 // RenderOptions controls one frame. Scale is the internal rendering resolution
 // relative to the destination's physical pixels and must be in (0, 1].
-// Background contains straight, non-premultiplied RGBA components.
+// Background contains straight, non-premultiplied RGBA components. SelectionColor
+// optionally overrides the selection highlight base color (zero selects the
+// default gold); it is applied per frame without scene recompilation.
 type RenderOptions struct {
-	Quality    Quality
-	Scale      float32
-	Background [4]float32
+	Quality        Quality
+	Scale          float32
+	Background     [4]float32
+	SelectionColor Color
 }

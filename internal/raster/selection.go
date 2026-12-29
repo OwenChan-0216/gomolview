@@ -36,8 +36,26 @@ func selectionSurfaceWeight(rim float64) uint32 {
 	return selectionInteriorWeight + uint32(float64(selectionRimWeight-selectionInteriorWeight)*rim+0.5)
 }
 
+func makeSelectionColorTable(base pixel) [256]pixel {
+	var table [256]pixel
+	for i := range table {
+		a := uint32(i)
+		table[i] = pixel{
+			r: uint8((a*uint32(base.r) + 127) / 255),
+			g: uint8((a*uint32(base.g) + 127) / 255),
+			b: uint8((a*uint32(base.b) + 127) / 255),
+			a: uint8(a),
+		}
+	}
+	return table
+}
+
 func mixSelectionGold(c pixel, weight uint32) pixel {
-	gold := selectionGoldTable[c.a]
+	return mixSelectionColor(c, weight, &selectionGoldTable)
+}
+
+func mixSelectionColor(c pixel, weight uint32, table *[256]pixel) pixel {
+	gold := table[c.a]
 	inv := 256 - weight
 	return pixel{
 		r: uint8((uint32(c.r)*inv + uint32(gold.r)*weight + 128) >> 8),
@@ -47,7 +65,7 @@ func mixSelectionGold(c pixel, weight uint32) pixel {
 	}
 }
 
-func (r *Renderer) renderSelectedSphereRows(ctx context.Context, sp *scene.Sphere, basis viewBasis, iw, outerXMin, outerXMax, ymin, ymax int, lx, ly, lz float64) error {
+func (r *Renderer) renderSelectedSphereRows(ctx context.Context, sp *scene.Sphere, basis viewBasis, iw, outerXMin, outerXMax, ymin, ymax int, lx, ly, lz float64, selTable *[256]pixel) error {
 	cx, cy, cz := cameraCoords(basis, toVec3(sp.Center))
 	radius := float64(sp.Radius)
 	invOrthoW := 1 / basis.orthoW
@@ -115,14 +133,14 @@ func (r *Renderer) renderSelectedSphereRows(ctx context.Context, sp *scene.Spher
 			if chord2 < rimChord2 {
 				weight = selectionSurfaceWeight(1 - chord2*invRimChord2)
 			}
-			colors[j] = mixSelectionGold(col, weight)
+			colors[j] = mixSelectionColor(col, weight, selTable)
 			depths[j] = tf
 		}
 	}
 	return ctx.Err()
 }
 
-func (r *Renderer) renderSelectedCylinderRows(ctx context.Context, cy *scene.Cylinder, g cylinderGeom, basis viewBasis, iw, outerXMin, outerXMax, ymin, ymax int, lx, ly, lz float64) error {
+func (r *Renderer) renderSelectedCylinderRows(ctx context.Context, cy *scene.Cylinder, g cylinderGeom, basis viewBasis, iw, outerXMin, outerXMax, ymin, ymax int, lx, ly, lz float64, selTable *[256]pixel) error {
 	sx, sy, _ := cameraCoords(basis, toVec3(cy.Start))
 	ex, ey, _ := cameraCoords(basis, toVec3(cy.End))
 	radius := float64(cy.Radius)
@@ -203,7 +221,7 @@ func (r *Renderer) renderSelectedCylinderRows(ctx context.Context, cy *scene.Cyl
 			if rim > 0 {
 				weight = selectionSurfaceWeight(rim)
 			}
-			colors[j] = mixSelectionGold(col.shade(shade), weight)
+			colors[j] = mixSelectionColor(col.shade(shade), weight, selTable)
 			depths[j] = tf
 		}
 	}
@@ -223,7 +241,7 @@ func (p linePaint) colorAt(px, py, dx, dy float64) pixel {
 	return p.colA
 }
 
-func (r *Renderer) renderSelectedLineRows(ctx context.Context, widthPx float32, paint linePaint, iw, physW, xmin, xmax, ymin, ymax int, ax, ay, ad, bx, by, bd float64) error {
+func (r *Renderer) renderSelectedLineRows(ctx context.Context, widthPx float32, paint linePaint, iw, physW, xmin, xmax, ymin, ymax int, ax, ay, ad, bx, by, bd float64, selTable *[256]pixel) error {
 	dx, dy := bx-ax, by-ay
 	segLen2 := dx*dx + dy*dy
 	halfW := 0.5 * float64(widthPx) * (float64(iw) / float64(physW))
@@ -270,7 +288,7 @@ func (r *Renderer) renderSelectedLineRows(ctx context.Context, widthPx float32, 
 				if dist2 > rimInner2 {
 					weight = selectionLineRimWeight
 				}
-				colors[j] = mixSelectionGold(paint.colorAt(px, py, dx, dy), weight)
+				colors[j] = mixSelectionColor(paint.colorAt(px, py, dx, dy), weight, selTable)
 				depths[j] = float32(depth)
 			}
 		}

@@ -44,7 +44,7 @@ func (s *Session) SetCursorAtom(cursor *chem.AtomOccurrence) error {
 }
 
 func (s *Session) applyCursorLocked(next *chem.AtomOccurrence) error {
-	compiled, err := compileScene(s.structure, s.style, s.selection, s.sceneParams, s.displacements, next, s.revision+1)
+	compiled, err := compileScene(s.structure, s.style, s.selection, s.sceneParams, s.displacements, next, s.palette, s.revision+1)
 	if err != nil {
 		return err
 	}

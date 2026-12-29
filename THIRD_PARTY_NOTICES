@@ -523,6 +523,29 @@ CPK atom colors (internal/scene/elements.go)
 - Jmol software is NOT included, linked, or bundled in GoMolView. Only numeric
   color values of the CPK convention are used.
 
+Additional element color conventions (internal/scene/palette_tables.go)
+- RasMol classic CPK numeric colors were checked against the official Jmol color
+  reference (https://jmol.sourceforge.net/jscolors/ and jmol_constants.js).
+- PyMOL atomic named colors were checked against the public Color.cpp and
+  AtomInfo.cpp tables in https://github.com/schrodinger/pymol-open-source.
+  PyMOL's license is available at
+  https://github.com/schrodinger/pymol-open-source/blob/master/LICENSE.
+- CYLview element RGB values and the Houkmol-inspired presentation choice were
+  checked against the official CYLview20 PeriodicTable data and public preset
+  documentation (https://www.cylview.org/).
+- No RasMol, PyMOL, or CYLview software, source file, executable, or formatted
+  preset database is included. Only factual numeric color conventions and an
+  explicitly approximate visual style are implemented locally; CYLview quadrant
+  markings, fog, and special materials are not reproduced.
+
+Additional van der Waals radii (internal/scene/palette_tables.go)
+- Optional Alvarez 2013 radii are factual values from S. Alvarez, "A cartography
+  of the van der Waals territories", Dalton Transactions, 2013, 42, 8617-8636,
+  doi:10.1039/C3DT50599E, Table 1 rvdW
+  (https://hdl.handle.net/2445/48823). They were cross-checked against ASE's
+  ase/data/vdw_alvarez.py values. No ASE code or formatted database is included.
+  Elements absent from that table use the documented local 2.80 Angstrom fallback.
+
 Space-group and symmetry data
 - chem/spacegroup_data.go contains 230 standard conventional settings generated
   offline from spglib v2.6.0 src/spg_database.c, including 4,425 operations.

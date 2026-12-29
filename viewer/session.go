@@ -49,6 +49,7 @@ type Session struct {
 	structure     *chem.Structure
 	camera        Camera
 	style         Style
+	palette       ScenePalette
 	selection     Selection
 	sceneParams   SceneParams
 	displacements []AtomDisplacement
@@ -140,7 +141,7 @@ func (s *Session) SetStyleIfRevision(expected uint64, style Style) error {
 	if s.style == style && s.scene != nil && s.sceneErr == nil {
 		return nil
 	}
-	compiled, err := compileScene(s.structure, style, s.selection, s.sceneParams, s.displacements, s.cursor, s.revision+1)
+	compiled, err := compileScene(s.structure, style, s.selection, s.sceneParams, s.displacements, s.cursor, s.palette, s.revision+1)
 	if err != nil {
 		return err
 	}
@@ -211,7 +212,7 @@ func (s *Session) setStructure(expected chem.ModelEpoch, structure *chem.Structu
 		nextEpoch++
 	}
 	nextSelection := Selection{}
-	compiled, err := compileScene(structure, s.style, nextSelection, s.sceneParams, nil, nil, s.revision+1)
+	compiled, err := compileScene(structure, s.style, nextSelection, s.sceneParams, nil, nil, s.palette, s.revision+1)
 	if err != nil {
 		return err
 	}
@@ -235,7 +236,7 @@ func (s *Session) applySelectionLocked(next Selection) error {
 		s.revision++
 		return nil
 	}
-	compiled, err := compileScene(s.structure, s.style, next, s.sceneParams, s.displacements, s.cursor, s.revision+1)
+	compiled, err := compileScene(s.structure, s.style, next, s.sceneParams, s.displacements, s.cursor, s.palette, s.revision+1)
 	if err != nil {
 		return err
 	}

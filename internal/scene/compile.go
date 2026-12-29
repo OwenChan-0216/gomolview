@@ -12,11 +12,13 @@ import (
 type Representation uint8
 
 const (
-	// RepresentationBallAndStick draws atoms as 30%-van-der-Waals-radius
-	// spheres and bonds as two-color cylinders with ColorA/ColorB halves.
+	// RepresentationBallAndStick draws atoms as spheres (30% of the selected
+	// radius scheme's base radius by default) and bonds as cylinders with
+	// ColorA/ColorB halves (endpoint element colors by default).
 	RepresentationBallAndStick Representation = iota
-	// RepresentationWireframe draws bonds as two-color LineSegments with Color
-	// on the From half and ColorB on the To half (TwoColor set) and omits atom
+	// RepresentationWireframe draws bonds as LineSegments with Color on the From
+	// half and ColorB on the To half (TwoColor set for element two-color bonds)
+	// and omits atom
 	// spheres. Bond PickTargets are attached to the lines so bonds remain
 	// pickable.
 	RepresentationWireframe
@@ -71,12 +73,6 @@ var (
 	ErrLimitExceeded = errors.New("scene: limit exceeded")
 )
 
-var (
-	cellLineColor         = Color{0.5, 0.5, 0.5, 1}
-	displacementLineColor = Color{0.95, 0.05, 0.75, 1}
-	cursorColor           = Color{0, 0.88, 1, 1}
-)
-
 // Params specifies display settings for compiling a chem.Structure into a
 // backend-independent Scene. Zero values select documented defaults; negative
 // values (and NaN or Inf scales/radii) are rejected.
@@ -96,13 +92,21 @@ type Params struct {
 	// Representation selects ball-and-stick, wireframe, or CPK space-filling
 	// output. The zero value is RepresentationBallAndStick.
 	Representation Representation
-	// AtomRadiusScale multiplies the mode's default sphere radius: 30% of the
-	// table van der Waals radius in ball-and-stick mode and the full van der
-	// Waals radius in space-filling mode. Zero selects DefaultAtomRadiusScale
+	// AtomRadiusScale multiplies the mode's base sphere radius (the selected
+	// radius scheme's sphere radius; by default 30% of the table van der Waals
+	// radius in ball-and-stick mode and full van der Waals in space-filling). Zero selects DefaultAtomRadiusScale
 	// (1, the unscaled default sphere size for the mode). It must be finite
 	// and non-negative, and the resulting sphere radius must be positive and
 	// finite.
 	AtomRadiusScale float32
+	// BallAndStickVDWScale overrides the van der Waals sphere fraction used in
+	// ball-and-stick mode (0.30 by default) and ignored when RadiusCordero uses
+	// covalent base radii. Zero selects the 0.30 default. It must be finite and
+	// non-negative; AtomRadiusScale multiplies the resulting base radius.
+	BallAndStickVDWScale float32
+	// Palette customizes element colors, radii, bond colors, and overlay colors.
+	// Zero fields select the pre-palette defaults.
+	Palette Palette
 	// BondRadius is the cylinder radius in Angstroms for ball-and-stick mode.
 	// Zero selects DefaultBondRadius. It must be finite and non-negative. It
 	// is unused by wireframe and space-filling modes.
@@ -133,8 +137,8 @@ type Params struct {
 	// made of LineSegments with PickID zero and Flags zero; atom IDs absent
 	// from the structure are ignored and duplicate atom IDs are rejected.
 	Displacements []AtomDisplacement
-	// CursorAtom selects the atom occurrence for a non-pickable cyan ring
-	// marker. Unknown atom IDs, offsets without a lattice, and offsets along
+	// CursorAtom selects the atom occurrence for a non-pickable ring marker
+	// (cyan by default, or Palette.Cursor). Unknown atom IDs, offsets without a lattice, and offsets along
 	// non-periodic lattice directions return ErrInvalidParams. Nonzero offsets
 	// along periodic directions address that periodic image. A cursor on a
 	// HiddenAtoms occurrence produces no marker.
@@ -223,10 +227,7 @@ func Compile(structure *chem.Structure, params Params) (*Scene, error) {
 			if err != nil {
 				return nil, err
 			}
-			radius := e.vdw * ballAndStickVDWScale * p.AtomRadiusScale
-			if p.Representation == RepresentationSpaceFilling {
-				radius = e.vdw * p.AtomRadiusScale
-			}
+			radius := e.sphereBase * p.AtomRadiusScale
 			if !(radius > 0) || math.IsInf(float64(radius), 0) {
 				return nil, fmt.Errorf("%w: non-positive or non-finite sphere radius %v", ErrInvalidParams, radius)
 			}
@@ -281,14 +282,15 @@ func Compile(structure *chem.Structure, params Params) (*Scene, error) {
 			if err != nil {
 				return nil, err
 			}
+			bondA, bondB := bondColorsFor(p.palette.BondColors, fromE.color, toE.color)
 			switch p.Representation {
 			case RepresentationBallAndStick:
 				out.Cylinders = append(out.Cylinders, Cylinder{
 					Start:  fromE.center,
 					End:    toE.center,
 					Radius: p.BondRadius,
-					ColorA: fromE.color,
-					ColorB: toE.color,
+					ColorA: bondA,
+					ColorB: bondB,
 					Flags:  flags,
 					PickID: pickID,
 				})
@@ -296,9 +298,9 @@ func Compile(structure *chem.Structure, params Params) (*Scene, error) {
 				out.Lines = append(out.Lines, LineSegment{
 					Start:    fromE.center,
 					End:      toE.center,
-					Color:    fromE.color,
-					ColorB:   toE.color,
-					TwoColor: true,
+					Color:    bondA,
+					ColorB:   bondB,
+					TwoColor: p.palette.BondColors == BondColorElements,
 					WidthPx:  wireframeLineWidthPx,
 					Flags:    flags,
 					PickID:   pickID,
@@ -309,9 +311,9 @@ func Compile(structure *chem.Structure, params Params) (*Scene, error) {
 	}
 
 	if hasCell {
-		out.Lines = append(out.Lines, cellLines(cell, n, origin)...)
+		out.Lines = append(out.Lines, cellLines(cell, n, origin, p.palette.CellLine)...)
 	}
-	out.Lines = appendDisplacementLines(out.Lines, entries, p.Displacements, origin)
+	out.Lines = appendDisplacementLines(out.Lines, entries, p.Displacements, origin, p.palette.Vibration)
 	if p.CursorAtom != nil {
 		cursor, ok, err := buildCursor(*p.CursorAtom, structure, cell, hasCell, entries, origin, p)
 		if err != nil {
@@ -325,20 +327,25 @@ func Compile(structure *chem.Structure, params Params) (*Scene, error) {
 }
 
 type normalizedParams struct {
-	Revision         uint64
-	Representation   Representation
-	AtomRadiusScale  float32
-	BondRadius       float32
-	Supercell        [3]int
-	MaxCellInstances int
-	SelectedAtoms    []chem.AtomOccurrence
-	HiddenAtoms      []chem.AtomOccurrence
-	Displacements    []AtomDisplacement
-	CursorAtom       *chem.AtomOccurrence
+	Params
+	sphereVDWScale float32
+	palette        Palette
 }
 
 func normalizeParams(in Params) (normalizedParams, error) {
-	out := normalizedParams(in)
+	out := normalizedParams{Params: in}
+	out.sphereVDWScale = in.BallAndStickVDWScale
+	if out.sphereVDWScale == 0 {
+		out.sphereVDWScale = ballAndStickVDWScale
+	}
+	if !finiteNonNegative(out.sphereVDWScale) || out.sphereVDWScale <= 0 {
+		return normalizedParams{}, fmt.Errorf("%w: BallAndStickVDWScale must be finite and positive, got %v", ErrInvalidParams, in.BallAndStickVDWScale)
+	}
+	pal, err := normalizePalette(in.Palette)
+	if err != nil {
+		return normalizedParams{}, err
+	}
+	out.palette = pal
 	if in.CursorAtom != nil {
 		cursor := *in.CursorAtom
 		out.CursorAtom = &cursor
@@ -427,12 +434,12 @@ func effectiveSupercell(p normalizedParams, s *chem.Structure, hasCell bool) ([3
 }
 
 type occurrenceEntry struct {
-	occ    chem.AtomOccurrence
-	cart   chem.Vec3
-	center Vec3
-	color  Color
-	vdw    float32
-	flags  uint32
+	occ        chem.AtomOccurrence
+	cart       chem.Vec3
+	center     Vec3
+	color      Color
+	sphereBase float32
+	flags      uint32
 }
 
 func buildOccurrences(s *chem.Structure, cell chem.Lattice, hasCell bool, n [3]int, numCells int, p normalizedParams) ([]occurrenceEntry, chem.Vec3) {
@@ -451,7 +458,8 @@ func buildOccurrences(s *chem.Structure, cell chem.Lattice, hasCell bool, n [3]i
 		off := offsetForLinear(ci, n)
 		for _, a := range s.Atoms {
 			cart := translateCart(a.Position, off, cell, hasCell)
-			color, _, vdw := styleForElement(a.Element)
+			color := elementColorFor(p.palette.ElementColors, a.Element)
+			sphereBase := radiusBaseFor(p.palette.Radii, a.Element, p.sphereVDWScale, p.Representation == RepresentationSpaceFilling)
 			occ := chem.AtomOccurrence{BaseCellAtom: a.ID, CellOffset: off}
 			flags := uint32(0)
 			if _, ok := selected[occ]; ok {
@@ -473,11 +481,11 @@ func buildOccurrences(s *chem.Structure, cell chem.Lattice, hasCell bool, n [3]i
 				}
 			}
 			entries = append(entries, occurrenceEntry{
-				occ:   occ,
-				cart:  cart,
-				color: color,
-				vdw:   vdw,
-				flags: flags,
+				occ:        occ,
+				cart:       cart,
+				color:      color,
+				sphereBase: sphereBase,
+				flags:      flags,
 			})
 		}
 	}
@@ -535,11 +543,8 @@ func buildCursor(occ chem.AtomOccurrence, s *chem.Structure, cell chem.Lattice, 
 			return Cursor{}, false, fmt.Errorf("%w: cursor cell offset %v on non-periodic axis %d", ErrInvalidParams, occ.CellOffset, d)
 		}
 	}
-	_, _, vdw := styleForElement(atom.Element)
-	atomRadius := vdw * ballAndStickVDWScale * p.AtomRadiusScale
-	if p.Representation == RepresentationSpaceFilling {
-		atomRadius = vdw * p.AtomRadiusScale
-	}
+	atomBase := radiusBaseFor(p.palette.Radii, atom.Element, p.sphereVDWScale, p.Representation == RepresentationSpaceFilling)
+	atomRadius := atomBase * p.AtomRadiusScale
 	if !(atomRadius > 0) || math.IsInf(float64(atomRadius), 0) {
 		return Cursor{}, false, fmt.Errorf("%w: non-positive or non-finite cursor radius %v", ErrInvalidParams, atomRadius)
 	}
@@ -570,7 +575,7 @@ func buildCursor(occ chem.AtomOccurrence, s *chem.Structure, cell chem.Lattice, 
 	return Cursor{
 		Center: center,
 		Radius: atomRadius * cursorRingRadiusFactor,
-		Color:  cursorColor,
+		Color:  p.palette.Cursor,
 	}, true, nil
 }
 
@@ -597,7 +602,7 @@ func appendPick(s *Scene, flags uint32, target PickTarget) (uint32, error) {
 	return uint32(len(s.Picks) - 1), nil
 }
 
-func appendDisplacementLines(lines []LineSegment, entries []occurrenceEntry, displacements []AtomDisplacement, origin chem.Vec3) []LineSegment {
+func appendDisplacementLines(lines []LineSegment, entries []occurrenceEntry, displacements []AtomDisplacement, origin chem.Vec3, color Color) []LineSegment {
 	if len(displacements) == 0 {
 		return lines
 	}
@@ -653,15 +658,15 @@ func appendDisplacementLines(lines []LineSegment, entries []occurrenceEntry, dis
 		wing1 := Vec3{bx + px*halfWidth, by + py*halfWidth, bz + pz*halfWidth}
 		wing2 := Vec3{bx - px*halfWidth, by - py*halfWidth, bz - pz*halfWidth}
 		lines = append(lines,
-			LineSegment{Start: start, End: tip, Color: displacementLineColor, WidthPx: displacementLineWidthPx},
-			LineSegment{Start: tip, End: wing1, Color: displacementLineColor, WidthPx: displacementLineWidthPx},
-			LineSegment{Start: tip, End: wing2, Color: displacementLineColor, WidthPx: displacementLineWidthPx},
+			LineSegment{Start: start, End: tip, Color: color, WidthPx: displacementLineWidthPx},
+			LineSegment{Start: tip, End: wing1, Color: color, WidthPx: displacementLineWidthPx},
+			LineSegment{Start: tip, End: wing2, Color: color, WidthPx: displacementLineWidthPx},
 		)
 	}
 	return lines
 }
 
-func cellLines(cell chem.Lattice, n [3]int, origin chem.Vec3) []LineSegment {
+func cellLines(cell chem.Lattice, n [3]int, origin chem.Vec3, color Color) []LineSegment {
 	vecs := [3]chem.Vec3{cell.A, cell.B, cell.C}
 	cornerPos := func(bits int) Vec3 {
 		cart := [3]float64{}
@@ -687,7 +692,7 @@ func cellLines(cell chem.Lattice, n [3]int, origin chem.Vec3) []LineSegment {
 				lines = append(lines, LineSegment{
 					Start:   corners[b],
 					End:     corners[b|bit],
-					Color:   cellLineColor,
+					Color:   color,
 					WidthPx: cellLineWidthPx,
 				})
 			}
