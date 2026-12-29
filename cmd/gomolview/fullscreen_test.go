@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -433,7 +434,7 @@ func TestFullscreenResizeDPRAndPresenterInteraction(t *testing.T) {
 	// handlers still work while fullscreen.
 	f.els.canvas.Focus()
 	f.tt.Key(0, ui.KeyUp)
-	f.tt.Frame()
+	f.tt.Advance(200 * time.Millisecond)
 	panned := f.session.Snapshot().Camera
 	if panned == cam {
 		t.Fatal("canvas arrow pan in fullscreen did not move camera")

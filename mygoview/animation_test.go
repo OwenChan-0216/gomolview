@@ -313,6 +313,10 @@ func TestCameraAnimationLocksInputsControlsAndOverlaps(t *testing.T) {
 	}
 	afterZoom := s.Snapshot().Camera
 	tt.Key(0, ui.KeyRight)
+	if !c.Animating() {
+		t.Fatal("KeyRight after animation unlock did not start pan animation")
+	}
+	finishCameraAnimation(t, tt, c)
 	if s.Snapshot().Camera == afterZoom {
 		t.Fatal("key pan still locked after animation")
 	}

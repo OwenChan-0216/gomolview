@@ -196,6 +196,7 @@ func TestEmbedResetViewButtonAndDPR(t *testing.T) {
 	// Keyboard pan still works after Reset button takes focus.
 	s.SetCamera(fitted)
 	tt.Key(0, ui.KeyRight)
+	finishCameraAnimation(t, tt, c)
 	settleLatest(t, tt, p)
 	if s.Snapshot().Camera == fitted {
 		t.Fatal("arrow key after Reset click did not pan camera")
@@ -383,12 +384,14 @@ func TestEmbedKeyboardPanShiftDragPanAndHoverZoom(t *testing.T) {
 	tt.ClickAt(ui.Point{X: 100, Y: 100}) // focus canvas without picking
 	settleLatest(t, tt, p)
 	tt.Key(0, ui.KeyRight)
+	finishCameraAnimation(t, tt, c)
 	settleLatest(t, tt, p)
 	camRight := s.Snapshot().Camera
 	if camRight.Target == cam0.Target || camRight.Up != cam0.Up {
 		t.Fatalf("KeyRight camera = %+v, want pure translation from %+v", camRight, cam0)
 	}
 	tt.Key(0, ui.KeyUp)
+	finishCameraAnimation(t, tt, c)
 	settleLatest(t, tt, p)
 	if s.Snapshot().Camera.Target == camRight.Target {
 		t.Fatal("KeyUp did not pan camera")

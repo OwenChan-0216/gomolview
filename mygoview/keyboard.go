@@ -47,14 +47,19 @@ func roamAtomIndex(atoms []chem.Atom, st roamCursorState) (int, bool) {
 //
 // Tab captures focus traversal only while the viewport box itself is focused:
 // the first Tab (Shift+Tab) enters atom roaming at the first (last) atom in
-// stable structure order and wraps around; further Tab presses cycle atoms
-// without changing selection. Esc exits roaming, clears the whole selection,
-// and releases the next Tab to normal focus traversal. Once released, that next
-// Tab returns focus navigation to MyGo; Tab pressed while an overlay button is
-// focused also follows standard focus traversal. Mouse presses on the canvas
-// exit roaming.
+// stable structure order and wraps around; further Tab presses cycle atoms and
+// the shared 3D cyan cursor together without changing selection. Esc exits
+// roaming, clears the session cursor and the whole selection, and releases the
+// next Tab to normal focus traversal. Once released, that next Tab returns
+// focus navigation to MyGo; Tab pressed while an overlay button is focused
+// also follows standard focus traversal. Mouse presses on the canvas exit
+// roaming and clear the session cursor.
 func (p *presenter) onKey(ev ui.KeyEvent) bool {
-	if p.owner.isAnimating() || p.stopped() {
+	if p.stopped() {
+		return false
+	}
+	p.reconcileRoamMain()
+	if p.owner.isAnimating() {
 		return false
 	}
 	if ev.Key != ui.KeyTab {
@@ -144,14 +149,26 @@ func (p *presenter) onKey(ev ui.KeyEvent) bool {
 	default:
 		return false
 	}
-	cam := p.session.Snapshot().Camera
+	// Keyboard pan and orbit animate to one fixed-size endpoint computed from
+	// the camera at key-press time. Both discrete presses and held-key repeats
+	// share this path and the existing animation input lock: while a 160 ms
+	// animation runs, onKey ignores further keys (and startCameraAnimation
+	// rejects overlapping targets) instead of queueing or retargeting steps.
+	// Held-key repeat therefore advances at most one step per finished
+	// animation and can never build an unbounded queue, at the cost of dropping
+	// repeats that arrive mid-flight. With Reduce Motion (or no live mount)
+	// startCameraAnimation applies the endpoint at once. Wheel zoom and
+	// pointer drag keep their immediate SetCamera paths for continuous input.
+	base := p.session.Snapshot().Camera
+	var target viewer.Camera
 	if orbitX != 0 || orbitY != 0 {
-		cam = orbitCamera(cam, orbitX, orbitY)
+		target = orbitCamera(base, orbitX, orbitY)
 	} else {
-		cam = panCamera(cam, panX, panY, p.vp.h)
+		target = panCamera(base, panX, panY, p.vp.h)
 	}
-	p.session.SetCamera(cam)
-	p.requestFrame()
+	if target != base {
+		p.owner.startCameraAnimation(func() viewer.Camera { return target })
+	}
 	return true
 }
 
@@ -159,7 +176,8 @@ func (p *presenter) roamStep(backward bool) bool {
 	atoms := p.session.Structure().Atoms
 	if len(atoms) == 0 {
 		if p.roam.Peek().active {
-			p.roam.Set(roamCursorState{})
+			p.clearRoamCursorMain()
+			p.requestFramesAndNotify()
 		}
 		return false
 	}
@@ -180,7 +198,14 @@ func (p *presenter) roamStep(backward bool) bool {
 	} else {
 		idx = 0
 	}
+	occ := chem.AtomOccurrence{BaseCellAtom: atoms[idx].ID}
+	if err := p.session.SetCursorAtom(&occ); err != nil {
+		p.clearRoamCursorMain()
+		p.requestFramesAndNotify()
+		return false
+	}
 	p.roam.Set(roamCursorState{active: true, index: idx, id: atoms[idx].ID, epoch: epoch})
+	p.requestFramesAndNotify()
 	return true
 }
 
@@ -192,12 +217,14 @@ func (p *presenter) toggleRoamAtom() bool {
 	epoch := p.session.Snapshot().ModelEpoch
 	atoms := p.session.Structure().Atoms
 	if st.epoch != epoch {
-		p.roam.Set(roamCursorState{})
+		p.clearRoamCursorMain()
+		p.requestFramesAndNotify()
 		return false
 	}
 	idx, ok := roamAtomIndex(atoms, st)
 	if !ok {
-		p.roam.Set(roamCursorState{})
+		p.clearRoamCursorMain()
+		p.requestFramesAndNotify()
 		return false
 	}
 	occ := chem.AtomOccurrence{BaseCellAtom: atoms[idx].ID}
@@ -215,12 +242,52 @@ func (p *presenter) escapeRoamAndSelection() bool {
 		return false
 	}
 	if st.active {
-		p.roam.Set(roamCursorState{})
 		p.tabReleased = true
 	}
+	p.clearRoamCursorMain()
 	p.session.ClearSelection()
 	p.requestFramesAndNotify()
 	return true
+}
+
+// clearRoamCursorMain clears local roam state on every mount of the owner and
+// clears the shared Session cursor without touching selection, reporting
+// whether anything changed. Call on the main thread so all mount HUDs and the
+// 3D cursor clear together.
+func (p *presenter) clearRoamCursorMain() bool {
+	changed := false
+	for _, m := range p.owner.mountsSnapshot() {
+		if m.roam.Peek() != (roamCursorState{}) {
+			m.roam.Set(roamCursorState{})
+			changed = true
+		}
+	}
+	if p.roam.Peek() != (roamCursorState{}) {
+		p.roam.Set(roamCursorState{})
+		changed = true
+	}
+	rev := p.session.Snapshot().Revision
+	_ = p.session.SetCursorAtom(nil)
+	if p.session.Snapshot().Revision != rev {
+		changed = true
+	}
+	return changed
+}
+
+// reconcileRoamMain drops local roam state (and any leftover session cursor)
+// when the model epoch changed or the cursor atom identity is no longer in the
+// structure. ModelEpoch changes already clear the Session cursor in viewer.
+func (p *presenter) reconcileRoamMain() {
+	st := p.roam.Peek()
+	if !st.active {
+		return
+	}
+	snap := p.session.Snapshot()
+	_, ok := roamAtomIndex(p.session.Structure().Atoms, st)
+	if st.epoch != snap.ModelEpoch || !ok {
+		p.clearRoamCursorMain()
+		p.requestFramesAndNotify()
+	}
 }
 
 func (p *presenter) requestFramesAndNotify() {

@@ -276,7 +276,7 @@ func TestViewportWASDAndIJKLKeys(t *testing.T) {
 	}
 	s.SetCamera(cam0)
 
-	// WASD matches arrow pan exactly.
+	// WASD matches arrow pan exactly at animated endpoints.
 	panPairs := [][2]ui.Key{
 		{ui.KeyW, ui.KeyUp},
 		{ui.KeyA, ui.KeyLeft},
@@ -287,9 +287,17 @@ func TestViewportWASDAndIJKLKeys(t *testing.T) {
 		p.el.Focus()
 		s.SetCamera(cam0)
 		tt.Key(0, pair[0])
+		if !c.Animating() {
+			t.Fatalf("pan key %v did not animate", pair[0])
+		}
+		finishCameraAnimation(t, tt, c)
 		gotWASD := s.Snapshot().Camera
 		s.SetCamera(cam0)
 		tt.Key(0, pair[1])
+		if !c.Animating() {
+			t.Fatalf("arrow key %v did not animate", pair[1])
+		}
+		finishCameraAnimation(t, tt, c)
 		gotArrow := s.Snapshot().Camera
 		if gotWASD != gotArrow || gotWASD == cam0 {
 			t.Fatalf("pan key %v camera %+v differs from arrow %v result %+v", pair[0], gotWASD, pair[1], gotArrow)
@@ -300,15 +308,18 @@ func TestViewportWASDAndIJKLKeys(t *testing.T) {
 	// K pitch down (Eye -Y); J+L and I+K round-trip back; Target never moves.
 	s.SetCamera(cam0)
 	p.onKey(ui.KeyEvent{Key: ui.KeyJ})
+	finishCameraAnimation(t, tt, c)
 	camJ := s.Snapshot().Camera
 	if camJ.Eye[0] >= cam0.Eye[0] {
 		t.Fatalf("J did not yaw camera left (Eye x): %+v -> %+v", cam0.Eye, camJ.Eye)
 	}
 	p.onKey(ui.KeyEvent{Key: ui.KeyL})
+	finishCameraAnimation(t, tt, c)
 	if got := s.Snapshot().Camera; toF64(got.Eye).sub(toF64(cam0.Eye)).length() > 1e-4 {
 		t.Fatalf("L did not undo J yaw: %+v vs %+v", got.Eye, cam0.Eye)
 	}
 	p.onKey(ui.KeyEvent{Key: ui.KeyL})
+	finishCameraAnimation(t, tt, c)
 	camL := s.Snapshot().Camera
 	if camL.Eye[0] <= cam0.Eye[0] {
 		t.Fatalf("L did not yaw camera right (Eye x): %+v -> %+v", cam0.Eye, camL.Eye)
@@ -316,15 +327,18 @@ func TestViewportWASDAndIJKLKeys(t *testing.T) {
 
 	s.SetCamera(cam0)
 	p.onKey(ui.KeyEvent{Key: ui.KeyI})
+	finishCameraAnimation(t, tt, c)
 	camI := s.Snapshot().Camera
 	if camI.Eye[1] <= cam0.Eye[1] {
 		t.Fatalf("I did not pitch camera up (Eye y): %+v -> %+v", cam0.Eye, camI.Eye)
 	}
 	p.onKey(ui.KeyEvent{Key: ui.KeyK})
+	finishCameraAnimation(t, tt, c)
 	if got := s.Snapshot().Camera; toF64(got.Eye).sub(toF64(cam0.Eye)).length() > 1e-4 {
 		t.Fatalf("K did not undo I pitch: %+v vs %+v", got.Eye, cam0.Eye)
 	}
 	p.onKey(ui.KeyEvent{Key: ui.KeyK})
+	finishCameraAnimation(t, tt, c)
 	camK := s.Snapshot().Camera
 	if camK.Eye[1] >= cam0.Eye[1] {
 		t.Fatalf("K did not pitch camera down (Eye y): %+v -> %+v", cam0.Eye, camK.Eye)
@@ -342,6 +356,7 @@ func TestViewportWASDAndIJKLKeys(t *testing.T) {
 	if !p.onKey(ui.KeyEvent{Key: ui.KeyLeft}) {
 		t.Fatal("KeyLeft no longer handled")
 	}
+	finishCameraAnimation(t, tt, c)
 	if p.onKey(ui.KeyEvent{Key: ui.KeyQ}) || p.onKey(ui.KeyEvent{Key: ui.KeySpace}) {
 		t.Fatal("unrelated key Q/Space handled by viewport")
 	}
@@ -700,6 +715,7 @@ func TestKeyboardRoamMouseClearStructureAndEmptyConsistency(t *testing.T) {
 		if !p.onKey(ui.KeyEvent{Key: ui.KeyD}) {
 			t.Fatal("WASD pan failed on empty structure")
 		}
+		finishCameraAnimation(t, tt, c)
 	})
 }
 
@@ -734,6 +750,7 @@ func TestKeyboardAnimationLockDPRAndCleanup(t *testing.T) {
 	// Camera shortcuts work in DIP space regardless of DPR.
 	camBeforeD := s.Snapshot().Camera
 	p.onKey(ui.KeyEvent{Key: ui.KeyD})
+	finishCameraAnimation(t, tt, c)
 	if s.Snapshot().Camera.Target == camBeforeD.Target {
 		t.Fatal("D key at DPR 2 did not pan camera")
 	}

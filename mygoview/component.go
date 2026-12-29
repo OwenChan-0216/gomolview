@@ -144,29 +144,40 @@ func New(opts Options) (*Component, error) {
 // Mouse wheel zooms immediately, primary-button drag orbits, and Shift+drag
 // pans. When the viewport or an overlay inside it has focus (and no camera
 // animation is running):
-//   - Arrow keys or W/A/S/D pan (W/A/S/D match Up/Left/Down/Right).
-//   - I/J/K/L orbit: J/L yaw left/right, I/K pitch up/down (Eye rises on I).
+//   - Arrow keys or W/A/S/D pan (W/A/S/D match Up/Left/Down/Right) with the
+//     shared 160 ms camera animation.
+//   - I/J/K/L orbit (J/L yaw left/right, I/K pitch up/down with Eye rising on I)
+//     with the same 160 ms camera animation.
 //   - F5 runs Reset view; Ctrl+F runs Fit Camera.
 //   - Ctrl+Equal (Shift allowed, i.e. Ctrl++) or Ctrl+NumpadAdd zooms in with
 //     the animated Zoom in step; Ctrl+Minus or Ctrl+NumpadSubtract zooms out.
 //   - F11 toggles the viewport fullscreen request state.
-//   - Esc clears all selected atoms and exits keyboard roaming. When nothing is
-//     selected and roaming is inactive, Esc is left to the host shell (so it can
-//     leave system fullscreen).
+//   - Esc clears all selected atoms and the roam cursor, and exits keyboard
+//     roaming. When nothing is selected and roaming is inactive, Esc is left
+//     to the host shell (so it can leave system fullscreen).
+//
+// Keyboard pan/orbit keys compute one fixed-step endpoint from the current
+// camera and run the shortest-path 160 ms animation with interactive rendering,
+// applying immediately under Reduce Motion. Keys pressed during an animation
+// (including held-key auto-repeat) are ignored rather than queued, so overlap
+// never accumulates. Wheel zoom and pointer drag pan/orbit stay immediate.
 //
 // Keyboard atom roaming starts with Tab while the viewport box itself has
 // focus: Tab steps forward and Shift+Tab backward through Structure().Atoms in
 // stable order (wrapping around, starting at the first atom on Tab and the last
-// on Shift+Tab), without changing the current selection. Enter applies
-// SelectionToggle on the cursor atom only: other selected atoms are kept and
-// Active follows viewer selection rules so measurements stay consistent. The
-// top-left HUD shows the cursor atom's 1-based index/total, ID, element symbol,
-// selected state, and key hints. Pressing Esc exits roaming and releases the
-// next Tab to normal MyGo focus traversal (no keyboard trap); Tab on an overlay
-// button also uses normal focus traversal. Pressing the mouse on the canvas or
-// Clear Selection also exits roaming. Roaming state resets safely when the
-// structure model epoch or cursor atom identity no longer matches and is
-// ignored on an empty structure, after unmount/Close, and during animations.
+// on Shift+Tab), moving both the shared 3D cyan session cursor and the top-left
+// HUD in sync without changing the current selection. Enter applies
+// SelectionToggle on the cursor atom only and keeps the roam cursor: other
+// selected atoms are kept and Active follows viewer selection rules so
+// measurements stay consistent. The top-left HUD shows the cursor atom's
+// 1-based index/total, ID, element symbol, selected state, and key hints.
+// Pressing Esc exits roaming and releases the next Tab to normal MyGo focus
+// traversal (no keyboard trap); Tab on an overlay button also uses normal
+// focus traversal. Pressing the mouse on the canvas, Clear Selection, or
+// unmount/Close clears both the Session cursor and roam state; an invalid or
+// empty structure also clears both. Same-epoch trajectory frame switches keep
+// the cursor on the same atom identity so it follows the moved geometry, and
+// ModelEpoch changes clear it via the Session.
 //
 // The default style fills its parent and can be extended on the returned
 // element. Cleanup runs when MyGo disposes the element's scope (for example
@@ -339,12 +350,9 @@ func (p *presenter) clearSelection() {
 	if p.owner.isAnimating() || p.stopped() {
 		return
 	}
-	p.roam.Set(roamCursorState{})
+	p.clearRoamCursorMain()
 	p.session.ClearSelection()
-	for _, m := range p.owner.mountsSnapshot() {
-		m.requestFrame()
-	}
-	p.owner.notifyChangedMain()
+	p.requestFramesAndNotify()
 }
 
 // zoomBy animates the camera to zoomCamera(base, scrollDY) over the shared
@@ -668,7 +676,13 @@ func (p *presenter) teardownMain() {
 	}
 	p.interacting = false
 	p.resetPointer()
-	p.roam.Set(roamCursorState{})
+	if p.clearRoamCursorMain() {
+		for _, m := range p.owner.mountsSnapshot() {
+			if m != p {
+				m.requestFrame()
+			}
+		}
+	}
 	p.tabReleased = false
 	p.presented = nil
 	p.bitmap = nil
@@ -820,7 +834,9 @@ func (p *presenter) onPointer(ev ui.PointerEvent) {
 		if ev.Button != 0 {
 			return
 		}
-		p.roam.Set(roamCursorState{})
+		if p.clearRoamCursorMain() {
+			p.requestFramesAndNotify()
+		}
 		p.tabReleased = false
 		p.pressed = true
 		p.dragging = false
